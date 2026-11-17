@@ -1,0 +1,23 @@
+.brand-loading{width:1600px;height:900px;position:relative;overflow:hidden;background:#0b2e82;color:#fff;font-family:TrofyInter,system-ui,sans-serif}
+.brand-kicker{position:absolute;top:44px;left:52px;font-size:13px;letter-spacing:3px;color:#a7bfe9}
+.brand-center{position:absolute;inset:174px 0 auto;text-align:center}
+.brand-emblem{width:320px;height:320px;margin:auto;position:relative}
+.brand-mark{display:block;width:320px;height:320px;transition:transform .42s cubic-bezier(.2,.8,.2,1)}
+.brand-rays{position:absolute;top:70px;width:52px;height:180px;display:flex;flex-direction:column;justify-content:space-between;transition:opacity .28s ease}
+.brand-rays-left{right:calc(100% - 34px);--outward:-1}
+.brand-rays-right{left:calc(100% - 34px);--outward:1}
+.brand-rays span{display:block;height:2px;transform:rotate(calc((1 - var(--ray))*28deg))}
+.brand-rays-right span{transform:rotate(calc((var(--ray) - 1)*28deg))}
+.brand-rays i{display:block;height:2px;border-radius:2px;background:#fff;transform-origin:center;animation:none;opacity:0}
+.brand-center h1{font-size:48px;letter-spacing:-2px;margin:36px 0 12px;font-weight:700}
+.brand-center p{font-size:18px;color:#bed0ee;margin:0}
+.brand-done .brand-rays{opacity:1}
+.brand-done .brand-rays i{animation:trofy-rays .57s ease-out 1}
+.brand-done .brand-mark{transform:scale(1.045)}
+.brand-preview-controls{position:absolute;bottom:42px;left:52px;right:52px;display:flex;align-items:center;justify-content:flex-end;gap:14px;font-size:14px;color:#a7bfe9}
+.brand-preview-controls span{margin-right:auto}
+.brand-preview-controls button{border:1px solid #7798cf70;border-radius:8px;background:#ffffff09;color:#edf4ff;padding:11px 18px}
+.brand-preview-controls button:hover{background:#ffffff15}
+.brand-preview-controls button:focus-visible{outline:3px solid white;outline-offset:4px}
+@keyframes trofy-rays{0%{opacity:1;transform:translateX(calc(var(--outward)*-12px)) scaleX(.65)}100%{opacity:0;transform:translateX(calc(var(--outward)*84px)) scaleX(.55)}}
+@media(prefers-reduced-motion:reduce){.brand-rays i{animation:none;opacity:.65}.brand-rays,.brand-mark{transition:none}}

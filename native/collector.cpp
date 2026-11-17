@@ -1,0 +1,729 @@
+// GPL-3.0-or-later. Format observations: see docs/DATA_SOURCES.md.
+// No console file write APIs. Normal SQLite locks are retained; WAL is refused.
+#include "collector.hpp"
+#include "artwork.hpp"
+#include "reader_protocol.hpp"
+#if !defined(TROFY_READER_TEST) && !defined(TROFY_READER_PAYLOAD) && defined(TROFY_LOCAL_READER)
+#include "reader_broker.hpp"
+#endif
+#include "json.hpp"
+#include "sqlite3.h"
+#include "catalog_merge.hpp"
+#include "system_language.hpp"
+#if !defined(TROFY_READER_PAYLOAD) && !defined(TROFY_READER_TEST)
+#include "persistent_store.hpp"
+#endif
+extern "C" {
+#include "sha256.h"
+}
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cerrno>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+#include <pthread.h>
+using Json = nlohmann::json;
+#if defined(TROFY_READER_TEST) && !defined(TROFY_READER_PAYLOAD)
+#define raw_open open
+#else
+extern "C" int __real_open(const char*,int,...);
+#define raw_open __real_open
+#endif
+#if defined(TROFY_READER_TEST) && !defined(TROFY_READER_PAYLOAD)
+extern "C" int sceSystemServiceParamGetInt(int,int*) __attribute__((weak));
+#endif
+namespace trofy {
+namespace {
+std::array<const char*,4> preferred_languages(){
+#if defined(TROFY_READER_TEST) && !defined(TROFY_READER_PAYLOAD)
+    int id=-1;const int result=sceSystemServiceParamGetInt?sceSystemServiceParamGetInt(1,&id):-1;
+#else
+    const int id=reader_language_id.load();const int result=id<0?-1:0;
+#endif
+    return language_candidates(result,id);
+}
+#ifdef TROFY_READER_PAYLOAD
+extern "C" bool trofy_payload_connected();
+#endif
+#if !defined(TROFY_READER_TEST) || defined(TROFY_READER_PAYLOAD)
+extern "C" int sceUserServiceGetForegroundUser(int*);
+#endif
+bool same_profile(unsigned profile) {
+#if defined(TROFY_READER_TEST) && !defined(TROFY_READER_PAYLOAD)
+    (void)profile;return true;
+#else
+    int current=-1;return !sceUserServiceGetForegroundUser(&current)&&static_cast<unsigned>(current)==profile;
+#endif
+}
+using Clock = std::chrono::steady_clock;
+struct Context {
+    std::atomic<bool>& cancel; Clock::time_point deadline;
+    std::array<const char*,4> languages=preferred_languages();
+    bool alive() const { return !cancel.load() && Clock::now()<deadline
+#ifdef TROFY_READER_PAYLOAD
+        && trofy_payload_connected()
+#endif
+        ; }
+};
+bool identifier(const std::string& id,const char* prefix,unsigned length) {
+    if(id.size()!=length || id.compare(0,4,prefix))return false;
+    for(unsigned i=4;i<9;i++)if(id[i]<'0'||id[i]>'9')return false;
+    return length==9 || id.substr(9)=="_00";
+}
+// Refuse symlinks in every component, never resolve arbitrary user paths.
+int checked_open(const std::string& path,int flags=O_RDONLY) {
+    if(path.empty() || path[0]!='/' || path.size()>512 || path.find("/../")!=std::string::npos
+       || path.find("/./")!=std::string::npos)return -1;
+    for(size_t pos=1;(pos=path.find('/',pos))!=std::string::npos;pos++) {
+        int fd=raw_open(path.substr(0,pos).c_str(),O_RDONLY|O_NOFOLLOW|O_DIRECTORY|O_CLOEXEC);
+        if(fd<0)return -1;close(fd);
+    }
+    return raw_open(path.c_str(),flags|O_NOFOLLOW|O_CLOEXEC);
+}
+struct File {
+    int fd=-1;struct stat original{};
+    File(const std::string& path,size_t max) {
+        fd=checked_open(path);
+        if(fd>=0 && (fstat(fd,&original)||!S_ISREG(original.st_mode)||original.st_size<0
+                     ||static_cast<uint64_t>(original.st_size)>max)){close(fd);fd=-1;}
+    }
+    ~File(){if(fd>=0)close(fd);}
+    bool stable()const {struct stat s{};return fd>=0&&!fstat(fd,&s)&&s.st_dev==original.st_dev&&s.st_ino==original.st_ino
+        &&s.st_size==original.st_size&&s.st_mtime==original.st_mtime
+        &&s.st_mtim.tv_nsec==original.st_mtim.tv_nsec;}
+    std::vector<unsigned char> read(size_t offset,size_t size,const Context& context) {
+        if(fd<0 || offset>static_cast<size_t>(original.st_size)||size>static_cast<size_t>(original.st_size)-offset)return {};
+        std::vector<unsigned char> bytes(size);size_t at=0;
+        while(at<size && context.alive()) {
+            auto n=pread(fd,bytes.data()+at,std::min<size_t>(65536,size-at),offset+at);
+            if(n<=0)return {};at+=static_cast<size_t>(n);
+        }
+        return at==size&&stable()?bytes:std::vector<unsigned char>{};
+    }
+};
+uint32_t be32(const unsigned char* p){return uint32_t(p[0])<<24|uint32_t(p[1])<<16|uint32_t(p[2])<<8|p[3];}
+uint64_t be64(const unsigned char* p){return uint64_t(be32(p))<<32|be32(p+4);}
+bool zero(const unsigned char* p,size_t n){for(size_t i=0;i<n;i++)if(p[i])return false;return true;}
+Json parse(const std::vector<unsigned char>& bytes,size_t limit=1024*1024) {
+    if(bytes.empty()||bytes.size()>limit)return Json();
+    bool valid=true;size_t nodes=0;std::map<int,std::set<std::string>> keys;
+    auto callback=[&](int depth,Json::parse_event_t event,Json& item){
+        if(depth>32||++nodes>(limit>1024*1024?200000u:16384u)){valid=false;return false;}
+        if(event==Json::parse_event_t::object_start)keys[depth].clear();
+        if(event==Json::parse_event_t::key && !keys[depth-1].insert(item.get<std::string>()).second)valid=false;
+        return valid;
+    };
+    auto value=Json::parse(bytes.begin(),bytes.end(),callback,false);
+    return valid&&!value.is_discarded()?value:Json();
+}
+std::string revision(const File& f){if(f.fd<0)return "absent";return std::to_string(f.original.st_ino)+":"+std::to_string(f.original.st_size)+":"+std::to_string(f.original.st_mtim.tv_sec)+":"+std::to_string(f.original.st_mtim.tv_nsec);}
+std::string text(const Json& value,const char* key,size_t limit=200) {
+    if(!value.is_object())return {};auto i=value.find(key);
+    if(i==value.end()||!i->is_string())return {};auto result=i->get<std::string>();
+    return !result.empty()&&result.size()<=limit*4&&result.find('\0')==std::string::npos?result:std::string{};
+}
+struct State { int earned=-1;uint32_t flags=0; };
+bool decode_state(const std::vector<unsigned char>& bytes,std::vector<State>& output) {
+    if(bytes.size()<64||memcmp(bytes.data(),"T2PD",4)||be32(bytes.data()+4)!=0x10000
+       ||be64(bytes.data()+8)!=1056||!zero(bytes.data()+16,16)||!zero(bytes.data()+40,24))return false;
+    auto pages=be64(bytes.data()+32);if(!pages||pages>1024||64+pages*1056!=bytes.size())return false;
+    std::vector<unsigned char> logical(pages*1024);
+    for(size_t i=0;i<pages;i++){
+        auto p=bytes.data()+64+i*1056;unsigned char hash[32];SHA256_CTX ctx;
+        sha256_init(&ctx);sha256_update(&ctx,p,1024);sha256_final(&ctx,hash);
+        if(memcmp(hash,p+1024,32))return false;memcpy(logical.data()+i*1024,p,1024);
+    }
+    auto p=logical.data();if(memcmp(p,"T2TD",4)||be32(p+4)!=0x10000||!zero(p+12,36))return false;
+    auto entries=be32(p+8);if(!entries||entries>64||48+entries*32>logical.size())return false;
+    size_t end=48+entries*32,states=0,definitions=0;uint32_t count=0,defcount=0,previous=0;
+    for(unsigned i=0;i<entries;i++){
+        auto r=p+48+i*32;auto tag=be32(r),size=be32(r+4),repeat=be32(r+12);auto offset=be64(r+16);
+        if(tag<=previous||be32(r+8)!=1||!repeat||repeat>4096||be64(r+24)||offset!=end
+           ||size>logical.size()||offset>logical.size()||repeat>(logical.size()-offset)/(size_t(size)+16))return false;
+        previous=tag;
+        for(unsigned n=0;n<repeat;n++){auto q=p+offset+n*(size_t(size)+16);
+            if(be32(q)!=tag||be32(q+4)!=size||be64(q+8))return false;}
+        if(tag==0x500){if(size!=192)return false;definitions=offset;defcount=repeat;}
+        if(tag==0x800){if(size!=80)return false;states=offset;count=repeat;}
+        end=offset+repeat*(size_t(size)+16);
+    }
+    if(!count||count>1000||count!=defcount||!zero(p+end,logical.size()-end))return false;
+    output.resize(count);
+    for(unsigned i=0;i<count;i++){
+        auto r=p+states+i*96+16;
+        if(be32(r)!=i||be32(p+definitions+i*208+16)!=i)return false;
+        auto flags=be32(r+4);auto first=be64(r+16),second=be64(r+32);constexpr uint64_t epoch=62135596800000000ULL;
+        bool times=first>=epoch&&second>=epoch&&first-epoch<=253402300799999999ULL&&second-epoch<=253402300799999999ULL;
+        output[i]={flags==0&&first==0&&second==0?0:flags==17&&times?1:-1,flags};
+    }
+    return true;
+}
+struct Entry{size_t offset,size;};
+bool package(File& source,const Context& context,Json& conf,Json& meta,std::map<std::string,Entry>& icons) {
+    auto header=source.read(0,96,context);if(header.size()!=96)return false;
+    auto p=header.data();auto count=be32(p+16);
+    if(be32(p)!=0xb228c60a||be32(p+4)!=1||be64(p+8)!=uint64_t(source.original.st_size)
+       ||be32(p+20)!=64||!count||count>4096)return false;
+    auto table=source.read(96,count*64,context);if(table.size()!=count*64)return false;
+    std::map<std::string,Entry> entries;std::vector<std::pair<size_t,size_t>> ranges;
+    for(unsigned i=0;i<count;i++){
+        auto r=table.data()+i*64;size_t n=0;while(n<32&&r[n]){if(r[n]<32||r[n]>126||r[n]=='/'||r[n]=='\\')return false;n++;}
+        if(!n||!zero(r+n,32-n))return false;
+        std::string name(reinterpret_cast<const char*>(r),n);auto offset=be64(r+32),size=be64(r+40);
+        if(name=="."||name==".."||entries.contains(name)||offset<96+count*64||offset>uint64_t(source.original.st_size)
+           ||size>uint64_t(source.original.st_size)-offset)return false;
+        entries.emplace(name,Entry{size_t(offset),size_t(size)});if(size)ranges.emplace_back(offset,offset+size);
+    }
+    std::sort(ranges.begin(),ranges.end());for(size_t i=1;i<ranges.size();i++)if(ranges[i-1].second>ranges[i].first)return false;
+    auto read_json=[&](const std::string& name){auto i=entries.find(name);return i!=entries.end()&&i->second.size<=1024*1024
+        ?parse(source.read(i->second.offset,i->second.size,context)):Json();};
+    conf=read_json("tropconf.json");auto language=text(conf,"defaultLanguage",15);
+    if(language.empty()||language.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=std::string::npos)return false;
+    for(const auto* preferred:context.languages)if(*preferred&&entries.contains(std::string("tropmeta_")+preferred+".json")){language=preferred;break;}
+    meta=read_json("tropmeta_"+language+".json");
+    if(!conf.is_object()||!meta.is_object()||!source.stable())return false;
+    for(const auto& [name,entry]:entries)if(name.size()==12&&name.compare(0,4,"trop")==0
+        &&name.substr(8)==".png"&&name.find_first_not_of("0123456789",4)==8
+        &&entry.size&&entry.size<=artwork_source_limit)icons.emplace(name,entry);
+    // The validated trophy set also contains the game's localized icon.
+    // Keep only one known language; never use an arbitrary package pathname.
+    std::vector<std::string> localized_icons;
+    for(const auto* preferred:context.languages)if(*preferred)localized_icons.push_back(std::string("icon0_")+preferred+".png");
+    localized_icons.push_back("icon0_"+language+".png");localized_icons.push_back("icon0.png");
+    for(const auto& name:localized_icons){
+        auto found=entries.find(name);
+        if(found!=entries.end()&&found->second.size&&found->second.size<=artwork_source_limit){
+            icons.emplace("game",found->second);break;
+        }
+    }
+    return true;
+}
+std::string binding(const std::string& path,const Context& context) {
+    File file(path,4096);auto data=file.read(0,file.fd>=0?file.original.st_size:0,context);
+    // Exact observed version/record layout. Reject all other layouts.
+    if(data.size()!=532||be32(data.data())!=0xd294a018||be32(data.data()+4)!=1
+       ||be64(data.data()+8)!=532||be64(data.data()+16)!=384||be64(data.data()+24)!=1)return {};
+    std::string id(reinterpret_cast<const char*>(data.data()+132),12);
+    return identifier(id,"NPWR",12)&&data[144]==0?id:std::string{};
+}
+// SQLite alone gets this read-only, exact-path open callback. Global app open
+// remains denied; compiler/graphics libraries never obtain a file capability.
+thread_local const char* database_path=nullptr;
+int sqlite_open(const char* path,int flags,mode_t mode){(void)mode;
+    if(!path||!database_path||strcmp(database_path,path)||(flags&O_ACCMODE)!=O_RDONLY||(flags&(O_CREAT|O_TRUNC|O_APPEND)))return -1;
+    return checked_open(path,flags);
+}
+int descriptor_stat(const char* path,struct stat* s){int fd=checked_open(path);if(fd<0)return -1;int rc=fstat(fd,s);close(fd);return rc;}
+struct DB{sqlite3* value=nullptr;~DB(){if(value)sqlite3_close(value);}};
+uint32_t le32(const unsigned char* p){return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;}
+bool capture_base(const std::string& name){
+    if(name.size()!=24||name[8]!='_'||name[15]!='_')return false;
+    for(size_t i=0;i<name.size();i++)if(i!=8&&i!=15&&(name[i]<'0'||name[i]>'9'))return false;
+    return true;
+}
+bool capture_owner(const std::string& path,unsigned profile,const Context& context){
+    File file(path,1024);auto bytes=file.read(0,1024,context);
+    // Observed 1024-byte record: firmware-format header, then local user ID.
+    // Unknown layouts stay unavailable; no scan for an ID at arbitrary offsets.
+    return bytes.size()==1024&&le32(bytes.data())==0x13590001&&le32(bytes.data()+4)==profile
+        &&bytes==file.read(0,1024,context);
+}
+uint64_t integer(const Json& value,const char* key,uint64_t max){
+    if(!value.is_object()||!value.contains(key)||!value[key].is_number_integer())return UINT64_MAX;
+    const auto& n=value[key];
+    if(n.is_number_unsigned()){auto number=n.get<uint64_t>();return number<=max?number:UINT64_MAX;}
+    auto number=n.get<int64_t>();return number>=0&&static_cast<uint64_t>(number)<=max?number:UINT64_MAX;
+}
+std::string capture_date(uint64_t milliseconds){
+    if(milliseconds>32503680000000ULL)return {};
+    auto days=milliseconds/86400000;unsigned year=1970,month=1;
+    auto leap=[](unsigned y){return y%4==0&&(y%100!=0||y%400==0);};
+    while(days>=365u+leap(year)){days-=365u+leap(year);year++;}
+    unsigned lengths[]={31,28u+leap(year),31,30,31,30,31,31,30,31,30,31};
+    while(month<12&&days>=lengths[month-1]){days-=lengths[month-1];month++;}
+    unsigned seconds=static_cast<unsigned>((milliseconds/1000)%86400);char iso[32];
+    snprintf(iso,sizeof iso,"%04u-%02u-%02uT%02u:%02u:%02uZ",year,month,static_cast<unsigned>(days)+1,
+        seconds/3600,(seconds/60)%60,seconds%60);return iso;
+}
+std::vector<std::string> direct_entries(const std::string& path,const Context& context,unsigned& scanned,bool& partial){
+    std::vector<std::string> entries;int fd=checked_open(path,O_RDONLY|O_DIRECTORY);if(fd<0)return entries;
+    DIR* dir=fdopendir(fd);if(!dir){close(fd);return entries;}
+    while(context.alive()){
+        auto entry=readdir(dir);if(!entry)break;
+        if(++scanned>4096){partial=true;break;}
+        std::string name=entry->d_name;if(name!="."&&name!="..")entries.push_back(std::move(name));
+    }
+    if(!context.alive())partial=true;closedir(dir);std::sort(entries.begin(),entries.end());return entries;
+}
+void collect_captures(const Roots& roots,unsigned profile,const Context& parent,Json& snapshot,
+                      const std::map<std::string,std::string>& bindings,const std::string& after,const std::string& trophy_filter){
+    if(roots.media.empty())return;
+    Context context{parent.cancel,std::min(parent.deadline,Clock::now()+std::chrono::milliseconds(350))};
+    unsigned scanned=0,skipped=0,format=0;bool partial=false,more=false;std::string cursor=after;
+    struct Candidate {std::string id,category,shard,base,path,position;};
+    std::vector<Candidate> candidates;
+    // Enumerate only names in the selected game's two capture directories.
+    // Sort those names first; parse at most one metadata page. No media body.
+    for(const auto& game:snapshot["games"]){
+      auto id=game["id"].get<std::string>();
+      for(const auto& category:{std::string("photo"),std::string("video")}){
+        auto directory=roots.media+"/"+category+"/NPXS40087/"+id;
+        for(const auto& shard:direct_entries(directory,context,scanned,partial)){
+          if(shard.size()!=3||shard.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
+          for(const auto& filename:direct_entries(directory+"/"+shard,context,scanned,partial)){
+            if(filename.size()!=29||filename.substr(24)!=".meta"||!capture_base(filename.substr(0,24)))continue;
+            auto base=filename.substr(0,24),position=base+"/"+category+"/"+shard;
+            if(!after.empty()&&position>=after)continue;
+            candidates.push_back({id,category,shard,base,directory+"/"+shard+"/"+base,position});
+          }
+          if(!context.alive()||scanned>4096)break;
+        }
+        if(!context.alive()||scanned>4096)break;
+      }
+      if(!context.alive()||scanned>4096)break;
+    }
+    std::sort(candidates.begin(),candidates.end(),[](const Candidate& a,const Candidate& b){return a.position>b.position;});
+    for(const auto& candidate:candidates){
+        if(!context.alive()){partial=true;break;}
+        if(snapshot["memories"].size()>=12){more=true;break;}
+        auto before=snapshot["memories"].size();
+        auto process=[&]{
+            auto base=candidate.base,path=candidate.path;
+            auto id=candidate.id,category=candidate.category,shard=candidate.shard;
+            if(!capture_owner(path+".dat",profile,context)){skipped++;return;}
+            File meta(path+".meta",16384);auto bytes=meta.read(0,meta.fd>=0?meta.original.st_size:0,context);
+            if(bytes.empty()||bytes!=meta.read(0,bytes.size(),context)){format++;return;}
+            auto data=parse(bytes);if(text(data,"appVerTitleId",9)!=id||!data.contains("segmentInfo")){format++;return;}
+            auto start=integer(data["segmentInfo"],"start",32503680000000ULL);
+            auto end=integer(data["segmentInfo"],"end",32503680000000ULL);
+            if(start==UINT64_MAX||end==UINT64_MAX||end<start||end-start>3600000){format++;return;}
+            std::string suffix;
+            auto extensions=category=="photo"?std::vector<std::string>{"jxr","png","jpg","jpeg"}:std::vector<std::string>{"webm","mp4"};
+            for(const auto& extension:extensions){File media(path+"."+extension,category=="photo"?64*1024*1024ULL:8*1024*1024*1024ULL);
+                if(media.fd>=0&&media.original.st_size>0){suffix=extension;break;}}
+            if(suffix.empty()){skipped++;return;}
+            auto key=category+"/NPXS40087/"+id+"/"+shard+"/"+base+"."+suffix;
+            // The key is a validated relative identifier. No absolute path or
+            // general filesystem operation is exposed to JavaScript.
+            Json item={{"id",key},{"gameId",id},{"title",category=="photo"?"Captura de tela":"Clipe de jogo"},
+                       {"kind",category=="photo"?"image":"video"},{"date",capture_date(start)},
+                       {"durationMs",end-start},{"trophyIds",Json::array()}};
+            File ext(path+".ext",8192);auto extra=ext.read(0,ext.fd>=0?ext.original.st_size:0,context);
+            auto links=parse(extra);auto bound=bindings.find(id);
+            if(!extra.empty()&&extra==ext.read(0,extra.size(),context)&&integer(links,"version",3)==3
+               &&links.contains("trophy")&&links["trophy"].is_array()&&links["trophy"].size()<=8&&bound!=bindings.end()){
+                for(const auto& link:links["trophy"]){
+                    auto trophy=integer(link,"trophyId",9999);if(trophy==UINT64_MAX||text(link,"trophyTitleId",12)!=bound->second)continue;
+                    char number[5];snprintf(number,sizeof number,"%04u",static_cast<unsigned>(trophy));
+                    auto trophy_id=id+"-"+number;
+                    auto found=std::find_if(snapshot["trophies"].begin(),snapshot["trophies"].end(),[&](const Json& t){return t["id"]==trophy_id;});
+                    if(found!=snapshot["trophies"].end())item["trophyIds"].push_back(trophy_id);
+                }
+            }
+            if(!trophy_filter.empty()&&std::find(item["trophyIds"].begin(),item["trophyIds"].end(),Json(trophy_filter))==item["trophyIds"].end())return;
+            snapshot["memories"].push_back(std::move(item));
+        };
+        process();
+        // An interrupted read must be retried rather than advancing past it.
+        if(!context.alive()){if(snapshot["memories"].size()>before)cursor=candidate.position;partial=true;break;}
+        cursor=candidate.position;
+    }
+    // Never offer an endless next-page loop when enumeration hit its limit
+    // before it could produce a stable cursor. Keep a partial diagnostic.
+    if(partial&&cursor!=after)more=true;
+    snapshot["mediaCursor"]=cursor;snapshot["mediaMore"]=more;
+    std::sort(snapshot["memories"].begin(),snapshot["memories"].end(),[](const Json& a,const Json& b){return a["date"]>b["date"];});
+    snapshot["diagnostics"].push_back("MEDIA:OK:"+std::to_string(snapshot["memories"].size())+":SKIP:"+std::to_string(skipped)
+        +":FORMAT:"+std::to_string(format)+(partial?":PARTIAL":":DONE"));
+    if(partial)snapshot["partial"]=true;
+}
+
+Json activity(const std::string& path,unsigned profile,const Context& context,bool& partial,std::string& diagnostic,const Json& cached,Json& session_cache) {
+    partial=true;
+    Context query_context{context.cancel,std::min(context.deadline,Clock::now()+std::chrono::milliseconds(1000))};
+    Json games=Json::object();File file(path,256*1024*1024);
+    if(file.fd<0){diagnostic="DB:OPEN:"+std::to_string(errno);return games;}
+    diagnostic="DB:HEADER";auto header=file.read(0,100,context);
+    if(header.size()!=100||memcmp(header.data(),"SQLite format 3",16)||header[18]!=1||header[19]!=1)return games;
+    for(auto suffix:{"-wal","-journal"}){int fd=checked_open(path+suffix);if(fd>=0){close(fd);diagnostic="DB:SIDECAR";return games;}}
+    diagnostic="DB:VFS";
+    auto vfs=sqlite3_vfs_find("unix");if(!vfs||!vfs->xSetSystemCall)return games;
+    if(vfs->xSetSystemCall(vfs,"open",reinterpret_cast<sqlite3_syscall_ptr>(sqlite_open))!=SQLITE_OK
+       ||vfs->xSetSystemCall(vfs,"lstat",reinterpret_cast<sqlite3_syscall_ptr>(descriptor_stat))!=SQLITE_OK)return games;
+    database_path=path.c_str();DB db;
+    int open_status=sqlite3_open_v2(path.c_str(),&db.value,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOFOLLOW,"unix");
+    if(open_status!=SQLITE_OK){diagnostic="DB:SQLITE:"+std::to_string(open_status);return games;}
+    diagnostic="DB:TRANSACTION";
+    sqlite3_busy_timeout(db.value,100);sqlite3_limit(db.value,SQLITE_LIMIT_LENGTH,65536);
+    sqlite3_db_config(db.value,SQLITE_DBCONFIG_TRUSTED_SCHEMA,0,nullptr);
+    sqlite3_db_config(db.value,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
+    sqlite3_progress_handler(db.value,100,[](void* opaque)->int{return !static_cast<const Context*>(opaque)->alive();},&query_context);
+    if(sqlite3_exec(db.value,"PRAGMA query_only=ON; PRAGMA cache_size=-1024; BEGIN",nullptr,nullptr,nullptr)!=SQLITE_OK)return games;
+    sqlite3_stmt* query=nullptr;
+    const char* sql=
+        "SELECT event_id,created_date,json_object('appTitleId',json_extract(log,'$.appTitleId'),"
+        "'appSessionId',json_extract(log,'$.appSessionId'),'appCategoryType',json_extract(log,'$.appCategoryType'),"
+        "'fgTime',CASE WHEN json_type(log,'$.fgTime')='integer' THEN json_extract(log,'$.fgTime') END),"
+        "json_object('localUserIds',json_extract(log_header,'$.localUserIds')) FROM tbl_log "
+        "WHERE event_id IN ('ApplicationSessionStart','ApplicationSessionEnd') AND length(log)<16384 "
+        "AND length(log_header)<8192 AND json_valid(log) AND json_valid(log_header) "
+        "AND json_type(log_header,'$.localUserIds')='array' AND json_array_length(log_header,'$.localUserIds')=1 "
+        "AND json_type(log_header,'$.localUserIds[0]')='text' AND lower(json_extract(log_header,'$.localUserIds[0]'))=?1 "
+        "AND NOT EXISTS(SELECT 1 FROM json_tree(log) WHERE fullkey IN ('$.appTitleId','$.appSessionId',"
+        "'$.appCategoryType','$.fgTime') GROUP BY fullkey HAVING count(*)>1) "
+        "AND NOT EXISTS(SELECT 1 FROM json_tree(log_header) WHERE fullkey='$.localUserIds' "
+        "GROUP BY fullkey HAVING count(*)>1) ORDER BY rowid DESC LIMIT 4097";
+    int prepare_status=sqlite3_prepare_v2(db.value,sql,-1,&query,nullptr);
+    if(prepare_status!=SQLITE_OK){diagnostic="DB:QUERY:"+std::to_string(prepare_status);return games;}
+    struct Session{std::string title,start,end;int64_t seconds=-1;};std::map<std::string,Session> sessions;unsigned count=0;int status=SQLITE_ROW;
+    char hex[9];snprintf(hex,sizeof(hex),"%08x",profile);
+    sqlite3_bind_text(query,1,hex,-1,SQLITE_TRANSIENT);
+    while(query_context.alive()&&(status=sqlite3_step(query))==SQLITE_ROW){
+        if(++count>4096){status=SQLITE_TOOBIG;break;}
+        auto column=[&](int index){auto p=sqlite3_column_text(query,index);int n=sqlite3_column_bytes(query,index);
+            return p&&n>0?std::vector<unsigned char>(p,p+n):std::vector<unsigned char>{};};
+        auto log=parse(column(2)),identity=parse(column(3));auto users=identity.find("localUserIds");
+        if(!identity.is_object()||users==identity.end()||!users->is_array()||users->size()!=1||!(*users)[0].is_string())continue;
+        auto profile_text=(*users)[0].get<std::string>();
+        for(auto& c:profile_text)if(c>='A'&&c<='F')c+=32;
+        if(profile_text!=hex)continue;
+        auto title=text(log,"appTitleId",9),session=text(log,"appSessionId",128),category=text(log,"appCategoryType",40);
+        if((!identifier(title,"PPSA",9)&&!identifier(title,"CUSA",9))||session.empty()
+           ||(category!="ps5_native_game"&&category!="ps4_native_game"))continue;
+        if(title=="PPSA09111"||title=="PPSA99873")continue;
+        auto& entry=sessions[title+":"+session];entry.title=title;
+        auto raw=column(1);std::string date(raw.begin(),raw.end());
+        auto event=column(0);bool ended=std::string(event.begin(),event.end())=="ApplicationSessionEnd";
+        auto& recorded=ended?entry.end:entry.start;
+        if(date.size()>=10&&date.size()<=40&&date[4]=='-'&&date[7]=='-'
+           &&date.find_first_not_of("0123456789-:.TZ +")==std::string::npos&&date>recorded)recorded=date;
+        auto seconds=log.find("fgTime");
+        if(ended&&seconds!=log.end()&&seconds->is_number_integer()){
+            int64_t n=seconds->get<int64_t>();if(n>=0&&n<=604800)entry.seconds=std::max(entry.seconds,n);
+        }
+    }
+    sqlite3_finalize(query);sqlite3_exec(db.value,"ROLLBACK",nullptr,nullptr,nullptr);database_path=nullptr;
+    if(!file.stable()){diagnostic="DB:CHANGED_DURING_READ";return games;}
+    if(context.cancel.load()||(status!=SQLITE_DONE&&status!=SQLITE_ROW&&status!=SQLITE_INTERRUPT&&status!=SQLITE_TOOBIG))return games;
+    partial=status!=SQLITE_DONE;
+    diagnostic="DB:ROWS:"+std::to_string(count)+":STEP:"+std::to_string(status);
+    if(status==SQLITE_TOOBIG)diagnostic+=":LIMIT";
+    bool incremental=cached.is_object()&&cached.contains("_sessions")&&cached["_sessions"].is_object()&&cached.contains("_activity")&&cached["_activity"].is_object();
+    if(incremental){games=cached["_activity"];session_cache=cached["_sessions"];}else session_cache=Json::object();
+    for(auto& [id,s]:sessions){if(!games.contains(s.title))games[s.title]={{"seconds",0},{"lastPlayed",""},{"sessions",0}};
+        int64_t previous=-1;auto old=session_cache.find(id);
+        if(old!=session_cache.end()&&old->is_object()&&old->contains("seconds")&&(*old)["seconds"].is_number_integer())previous=(*old)["seconds"].get<int64_t>();
+        auto& g=games[s.title];if(s.seconds>=0){g["seconds"]=g["seconds"].get<int64_t>()+std::max<int64_t>(0,s.seconds-std::max<int64_t>(0,previous));if(previous<0)g["sessions"]=g["sessions"].get<int>()+1;}
+        // A delayed end notification for an older session must not replace
+        // the start of a more recently launched game. Keep fgTime separately.
+        auto date=s.start.empty()?s.end:s.start;
+        if(s.start.empty()&&old!=session_cache.end()){auto prior=text(*old,"lastPlayed",40);if(!prior.empty())date=prior;}
+        if(date>g["lastPlayed"].get<std::string>())g["lastPlayed"]=date;
+        session_cache[id]={{"seconds",std::max(previous,s.seconds)},{"lastPlayed",date}};
+    }
+    if(session_cache.size()>4096){std::vector<std::pair<std::string,std::string>> ordered;for(auto i=session_cache.begin();i!=session_cache.end();++i)ordered.emplace_back(text(i.value(),"lastPlayed",40),i.key());std::sort(ordered.begin(),ordered.end());for(size_t i=0;i<ordered.size()-4096;i++)session_cache.erase(ordered[i].second);partial=true;diagnostic+=":SESSION_LIMIT";}
+    return games;
+}
+}
+namespace {
+std::string capture_format(const Roots& roots,unsigned profile,const std::string& key,const Context& context){
+    if(roots.media.empty()||key.size()>150)return {};
+    std::vector<std::string> parts;size_t start=0;
+    for(size_t i=0;i<=key.size();i++)if(i==key.size()||key[i]=='/'){
+        parts.push_back(key.substr(start,i-start));start=i+1;
+    }
+    if(parts.size()!=5||(parts[0]!="photo"&&parts[0]!="video")||parts[1]!="NPXS40087"
+       ||(!identifier(parts[2],"PPSA",9)&&!identifier(parts[2],"CUSA",9))||parts[3].size()!=3
+       ||parts[3].find_first_not_of("0123456789abcdef")!=std::string::npos)return {};
+    auto dot=parts[4].rfind('.');if(dot==std::string::npos||!capture_base(parts[4].substr(0,dot)))return {};
+    auto suffix=parts[4].substr(dot+1);
+    if((parts[0]=="photo"&&suffix!="jxr"&&suffix!="png"&&suffix!="jpg"&&suffix!="jpeg")
+       ||(parts[0]=="video"&&suffix!="webm"&&suffix!="mp4"))return {};
+    auto relative=key.substr(0,key.size()-suffix.size()-1);
+    if(!capture_owner(roots.media+"/"+relative+".dat",profile,context))return {};
+    File meta(roots.media+"/"+relative+".meta",16384);auto raw=meta.read(0,meta.fd>=0?meta.original.st_size:0,context);
+    auto config=parse(raw);
+    if(raw.empty()||raw!=meta.read(0,raw.size(),context)||text(config,"appVerTitleId",9)!=parts[2])return {};
+    return suffix;
+}
+}
+ArtSource read_original_source(const Roots& roots,unsigned profile,const ArtRequest& request,std::atomic<bool>& cancel,int budget_ms){
+    Context context{cancel,Clock::now()+std::chrono::milliseconds(std::min(budget_ms,4000))};
+    if(!same_profile(profile)||!context.alive())return {};
+    auto read_file=[&](const std::string& path,const std::string& format){
+        File file(path,original_source_limit);
+        auto bytes=file.read(0,file.fd>=0?file.original.st_size:0,context);
+        if(bytes.empty()||bytes!=file.read(0,bytes.size(),context)||!same_profile(profile))return ArtSource{};
+        if(format=="png"&&(bytes.size()<8||memcmp(bytes.data(),"\x89PNG\r\n\x1a\n",8)))return ArtSource{};
+        return ArtSource{format,std::move(bytes)};
+    };
+    if(request.kind=="mediaThumb"||request.kind=="photo"){
+        auto suffix=capture_format(roots,profile,request.key,context);if(suffix.empty())return {};
+        bool photo=request.key.starts_with("photo/");
+        if(request.kind=="photo")return photo?read_file(roots.media+"/"+request.key,suffix):ArtSource{};
+        for(const auto& extension:{std::string("jxr"),std::string("png"),std::string("jpeg"),std::string("jpg")}){
+            auto image=read_file(roots.media+"/thumbnails/"+request.key+"."+extension,extension);
+            if(!image.bytes.empty())return image;
+        }
+        // A newly saved photo may not have a system thumbnail yet. Its own
+        // validated original can serve the preview; videos are never decoded
+        // here. The existing per-request pixel/time limits still apply.
+        if(photo)return read_file(roots.media+"/"+request.key,suffix);
+        return {};
+    }
+    auto title=request.key.substr(0,9);
+    if(!identifier(title,"PPSA",9)&&!identifier(title,"CUSA",9))return {};
+    if(request.kind=="cover"||request.kind=="background"){
+        if(request.key!=title)return {};
+        for(const auto& root:{roots.artwork,roots.metadata}){
+            if(root.empty())continue;
+            if(request.kind=="cover"){
+                auto image=read_file(root+"/"+title+"/icon0.png","png");if(!image.bytes.empty())return image;
+            }else for(const auto& suffix:{std::string("png"),std::string("dds")}){
+                auto image=read_file(root+"/"+title+"/pic0."+suffix,suffix);if(!image.bytes.empty())return image;
+            }
+        }
+        if(request.kind=="background")return {};
+    }else if(request.kind!="trophy"||request.key.size()!=14||request.key[9]!='-'
+             ||request.key.find_first_not_of("0123456789",10)!=std::string::npos)return {};
+    auto base=roots.metadata+"/"+title;
+    auto npwr=binding(base+"/trophy2/npbind.dat",context);if(npwr.empty())npwr=binding(base+"/uds/npbind.dat",context);
+    if(npwr.empty())return {};
+    if(request.kind=="trophy"){
+        File state(roots.states+"/"+npwr+"/TRPTITLE.DAT",2*1024*1024);std::vector<State> states;
+        auto bytes=state.read(0,state.fd>=0?state.original.st_size:0,context);
+        auto index=static_cast<unsigned>(strtoul(request.key.substr(10).c_str(),nullptr,10));
+        if(bytes.empty()||bytes!=state.read(0,bytes.size(),context)||!decode_state(bytes,states)
+           ||index>=states.size()||states[index].earned!=1)return {};
+    }
+    File ucp(roots.definitions+"/"+npwr+"/TROPHY.UCP",64*1024*1024);Json conf,meta;std::map<std::string,Entry> entries;
+    if(!package(ucp,context,conf,meta,entries)||text(conf,"trophyNpCommId",12)!=npwr
+       ||text(meta,"trophyNpCommId",12)!=npwr)return {};
+    for(auto key:{"trophySetVersion","trophyDefinitionRevision"})
+        if(!conf.contains(key)||!meta.contains(key)||conf[key]!=meta[key])return {};
+    auto name=request.kind=="cover"?"game":"trop"+request.key.substr(10)+".png";
+    auto found=entries.find(name);if(found==entries.end())return {};
+    auto bytes=ucp.read(found->second.offset,found->second.size,context);
+    if(bytes.empty()||bytes!=ucp.read(found->second.offset,found->second.size,context)||!same_profile(profile))return {};
+    return {"png",std::move(bytes)};
+}
+std::string collect(const Roots& roots,unsigned profile,std::atomic<bool>& cancel,int budget_ms,const PageRequest& page) {
+    bool demand=!page.game.empty();
+    if(demand&&(!identifier(page.game,"PPSA",9)&&!identifier(page.game,"CUSA",9)))return "{}";
+    if(page.cursor.size()>100||page.cursor.find("..")!=std::string::npos)return "{}";
+    Context context{cancel,Clock::now()+std::chrono::milliseconds(budget_ms)};
+    Json result={{"mode","live"},{"games",Json::array()},{"trophies",Json::array()},{"memories",Json::array()},{"partial",false}};
+    if(!same_profile(profile))return "{}";
+    Json cached;
+    if(!roots.cache.empty()){
+        File cache(roots.cache+"/index.json",4*1024*1024);
+        cached=parse(cache.read(0,cache.fd<0?0:cache.original.st_size,context),4*1024*1024);
+        if(!valid_catalog(cached)||!cached.contains("cacheProfile")||cached["cacheProfile"]!=profile)cached=Json();
+    }
+    std::map<std::string,Json> previous_games;
+    if(cached.is_object()&&cached.contains("games")&&cached["games"].is_array())for(const auto& g:cached["games"])
+        if(g.is_object()&&g.contains("id")&&g["id"].is_string()&&catalog_title(g["id"].get<std::string>()))previous_games[g["id"].get<std::string>()]=g;
+    sqlite3_hard_heap_limit64(8*1024*1024);
+    bool activity_partial=false;
+    std::string activity_diagnostic;
+    File activity_file(roots.activity,256*1024*1024);auto activity_revision=revision(activity_file);
+    Json times=Json::object(),session_cache;
+    bool reuse_activity=!demand&&cached.is_object()&&activity_revision!="absent"&&text(cached,"_activityRevision",200)==activity_revision&&cached.contains("_activity")&&cached["_activity"].is_object();
+    if(reuse_activity){times=cached["_activity"];activity_diagnostic="DB:UNCHANGED";}
+    else if(!demand)times=activity(roots.activity,profile,context,activity_partial,activity_diagnostic,cached,session_cache);
+    result["partial"]=activity_partial;result["activityComplete"]=!activity_partial;
+    if(!demand&&(!activity_partial||!times.empty())){result["_activity"]=times;result["_activityRevision"]=activity_partial?"":activity_revision;if(session_cache.is_object())result["_sessions"]=session_cache;else if(cached.is_object()&&cached.contains("_sessions"))result["_sessions"]=cached["_sessions"];}
+    result["diagnostics"]=Json::array({activity_diagnostic});
+    for(auto entry:{std::make_pair("STATE",roots.states),std::make_pair("CONF",roots.definitions)}){
+        int fd=checked_open(entry.second,O_RDONLY|O_DIRECTORY);int error=fd<0?errno:0;
+        if(fd>=0)close(fd);
+        result["diagnostics"].push_back(std::string(entry.first)+(error?":OPEN:"+std::to_string(error):":OK"));
+    }
+    std::set<std::string> titles;
+    for(auto i=times.begin();i!=times.end();++i)titles.insert(i.key());
+    if(demand)titles.insert(page.game);
+    else for(const auto& g:previous_games)titles.insert(g.first);
+    // Enumerate just appmeta's direct title entries, never scan disks recursively.
+    int dirfd=demand?-1:checked_open(roots.metadata,O_RDONLY|O_DIRECTORY);int metadata_error=dirfd<0?errno:0;
+    DIR* dir=dirfd>=0?fdopendir(dirfd):nullptr;
+    result["diagnostics"].push_back(metadata_error?"META:OPEN:"+std::to_string(metadata_error):dir?"META:OK":"META:ENUM:"+std::to_string(errno));
+    if(!dir&&dirfd>=0)close(dirfd);
+    bool index_complete=dir!=nullptr&&!activity_partial;
+    if(dir){unsigned scanned=0;while(context.alive()){auto e=readdir(dir);if(!e)break;if(++scanned>2048){result["partial"]=true;index_complete=false;break;}
+        std::string id=e->d_name;if(identifier(id,"PPSA",9)||identifier(id,"CUSA",9))titles.insert(id);}closedir(dir);}
+    unsigned accepted=0,complete_details=0;size_t snapshot_bytes=0;
+    std::map<std::string,std::string> game_bindings;
+    std::vector<std::string> ordered(titles.begin(),titles.end());
+    std::stable_sort(ordered.begin(),ordered.end(),[&](const auto& a,const auto& b){
+        return (times.contains(a)?text(times[a],"lastPlayed",40):"")>(times.contains(b)?text(times[b],"lastPlayed",40):"");});
+    for(const auto& title:ordered){
+        if(!same_profile(profile)){cancel=true;return "{}";}
+        if(!context.alive()||accepted>=1024){result["partial"]=true;break;}
+        auto base=roots.metadata+"/"+title;File param(base+"/param.json",65536);
+        if(title=="PPSA09111"||title=="PPSA99873")continue;
+        auto config=parse(param.read(0,param.fd>=0?param.original.st_size:0,context));
+        bool installed=text(config,"titleId",9)==title;
+        if(!installed&&!times.contains(title)&&!previous_games.contains(title))continue;
+        auto local=config.find("localizedParameters");std::string name;
+        if(local!=config.end()&&local->is_object()){
+            for(auto language:context.languages){auto item=local->find(language);if(item!=local->end()){name=text(*item,"titleName");if(!name.empty())break;}}
+            if(name.empty()){auto def=text(*local,"defaultLanguage",15);auto item=local->find(def);if(item!=local->end())name=text(*item,"titleName");}
+        }
+        auto npwr=binding(base+"/trophy2/npbind.dat",context);if(npwr.empty())npwr=binding(base+"/uds/npbind.dat",context);
+        if(npwr.empty()&&previous_games.contains(title)){
+            auto previous=text(previous_games[title],"trophyBinding",12);
+            if(identifier(previous,"NPWR",12))npwr=previous;
+        }
+        // Homebrew convention used by the current loader ecosystem. These
+        // reserved local title IDs do not represent retail game playtime.
+        if(title.compare(0,6,"PPSA99")==0&&npwr.empty())continue;
+        bool observed=times.contains(title)||installed||previous_games.contains(title);File state(roots.states+"/"+npwr+"/TRPTITLE.DAT",2*1024*1024);
+        if(npwr.empty()||state.fd<0){if(!observed)continue;}
+        Json trophies=Json::array();unsigned earned=0,total=0,unknown=0;
+        // Small libraries retain complete counters without a second query.
+        // Large catalogs prepare just the first visible group of definitions.
+        bool detail_loaded=demand||accepted<1;
+        bool detail_candidate=false;
+        File definition(roots.definitions+"/"+npwr+"/TROPHY.UCP",64*1024*1024);
+        auto source_revision=revision(param)+"/"+npwr+"/"+revision(state)+"/"+revision(definition);
+        bool reused=previous_games.contains(title)&&text(previous_games[title],"sourceRevision",250)==source_revision&&previous_games[title].value("detailLoaded",false);
+        if(reused){
+            const auto& previous=previous_games[title];earned=previous.value("earned",0u);total=previous.value("total",0u);unknown=previous.value("unknownTrophies",0u);detail_loaded=true;
+            if(cached.contains("trophies")&&cached["trophies"].is_array())for(const auto& t:cached["trophies"])if(t.is_object()&&text(t,"gameId",9)==title)trophies.push_back(t);
+            game_bindings[title]=npwr;
+        }
+        std::vector<State> states;
+        if(!reused&&!npwr.empty()&&state.fd>=0){
+            auto bytes=state.read(0,state.original.st_size,context);
+            if(!bytes.empty()&&bytes==state.read(0,state.original.st_size,context)&&decode_state(bytes,states)){
+                total=states.size();for(const auto& item:states){earned+=item.earned==1;unknown+=item.earned==-1;}
+                observed=true;
+                // A completed set is a candidate. Only the validated grade below confirms a platinum.
+                if(!detail_loaded&&earned==total&&complete_details<2){
+                    ++complete_details;detail_loaded=true;detail_candidate=true;
+                }
+            }else states.clear();
+        }
+        if(!reused&&!npwr.empty()&&state.fd>=0&&detail_loaded){
+            Json conf,metadata;File ucp(roots.definitions+"/"+npwr+"/TROPHY.UCP",64*1024*1024);
+            std::map<std::string,Entry> icon_entries;
+            bool valid=!states.empty()&&package(ucp,context,conf,metadata,icon_entries);
+            auto schema=text(conf,"schemaVersion",5);
+            valid=valid&&(schema=="0.90"||schema=="1.00")&&text(metadata,"schemaVersion",5)=="0.90"&&text(conf,"trophyNpCommId",12)==npwr
+                &&conf.contains("platform")&&conf["platform"]==Json::array({"PS5"});
+            for(auto key:{"trophyNpCommId","trophySetVersion","trophyDefinitionRevision"}){
+                auto a=conf.find(key),b=metadata.find(key);valid=valid&&a!=conf.end()&&b!=metadata.end()&&*a==*b;}
+            auto definitions=conf.find("trophies"),meta=metadata.find("metadata");
+            Json names=Json::object();
+            if(valid&&meta!=metadata.end()&&meta->is_object()){
+                auto list=meta->find("trophyMetadata");valid=list!=meta->end()&&list->is_array()&&list->size()==states.size();
+                if(valid)for(const auto& item:*list){auto id=text(item,"id",4);if(id.empty()||names.contains(id)){valid=false;break;}names[id]=item;}
+            }else valid=false;
+            valid=valid&&definitions!=conf.end()&&definitions->is_array()&&definitions->size()==states.size();
+            if(valid){std::set<unsigned> ids;
+                for(const auto& definition:*definitions){auto id=text(definition,"id",4),grade=text(definition,"grade",1);
+                    if(id.size()!=4||id.find_first_not_of("0123456789")!=std::string::npos||!names.contains(id)){valid=false;break;}
+                    unsigned index=static_cast<unsigned>(strtoul(id.c_str(),nullptr,10));
+                    if(index>=states.size()||!ids.insert(index).second||grade.size()!=1||std::string("BSGP").find(grade)==std::string::npos){valid=false;break;}
+                    auto label=text(names[id],"name");if(label.empty()){valid=false;break;}
+                    auto status=states[index].earned;
+                    const char* tier=grade=="P"?"platinum":grade=="G"?"gold":grade=="S"?"silver":"bronze";
+                    trophies.push_back({{"id",title+"-"+id},{"gameId",title},{"title",label},{"description",text(names[id],"detail",1000)},
+                                        {"tier",tier},{"earned",status==1},{"stateKnown",status!=-1}});
+                }
+            }
+            if(valid){
+                total=states.size();if(unknown)result["partial"]=true;
+                game_bindings[title]=npwr;
+            }else{
+                trophies=Json::array();result["partial"]=true;
+                if(detail_candidate)detail_loaded=false;
+                else earned=total=unknown=0;
+            }
+            observed=true;
+        }
+        if(!observed&&!demand)continue;if(name.empty())name=title;
+        Json game={{"detailLoaded",detail_loaded},{"id",title},{"title",name},{"platform",title.substr(0,4)=="CUSA"?"PS4":"PS5"},
+                   {"minutes",times.contains(title)?times[title]["seconds"].get<double>()/60:0},
+                   {"timeKnown",times.contains(title)&&times[title]["sessions"].get<int>()>0},
+                   {"earned",earned},{"total",total},{"trophiesKnown",total>0&&unknown==0},{"unknownTrophies",unknown},
+                   {"lastPlayed",times.contains(title)&&!times[title]["lastPlayed"].get<std::string>().empty()?times[title]["lastPlayed"]:Json("Indisponível")},
+                   {"genre",""},{"description",installed&&!times.contains(title)?"Instalado, sem sessão registrada.":"Dados locais do perfil. Horas baseadas nas sessões registradas."},
+                   {"historical",!installed},{"trophyBinding",npwr},{"sourceRevision",source_revision}};
+        if(!game["timeKnown"].get<bool>()||!total)result["partial"]=true;
+        if(result["trophies"].size()+trophies.size()>4096){result["partial"]=true;break;}
+        size_t encoded=game.dump().size()+trophies.dump().size();
+        if(snapshot_bytes+encoded>2*1024*1024-8192){result["partial"]=true;break;}
+        snapshot_bytes+=encoded;
+        result["games"].push_back(game);for(auto& t:trophies)result["trophies"].push_back(t);accepted++;
+    }
+    std::sort(result["games"].begin(),result["games"].end(),[](const Json& a,const Json& b){
+        auto ad=a["lastPlayed"].get<std::string>(),bd=b["lastPlayed"].get<std::string>();
+        if(ad=="Indisponível")ad.clear();if(bd=="Indisponível")bd.clear();
+        return ad==bd?a["id"].get<std::string>()<b["id"].get<std::string>():ad>bd;});
+    if(demand&&(page.kind=="media"||page.kind.substr(0,7)=="trophy:"))collect_captures(roots,profile,context,result,game_bindings,page.cursor,
+        page.kind=="media"?"":page.game+"-"+page.kind.substr(7));
+    result["detailsDeferred"]=!demand&&std::any_of(result["games"].begin(),result["games"].end(),[](const Json& game){return !game.value("detailLoaded",false);});
+    result["indexComplete"]=!demand&&index_complete&&context.alive()&&accepted<1024;
+    while(snapshot_bytes+result["memories"].dump().size()>2*1024*1024-8192&&!result["memories"].empty()){
+        result["memories"].erase(result["memories"].end()-1);result["partial"]=true;
+    }
+    snapshot_bytes+=result["memories"].dump().size();
+    result["diagnostics"].push_back("ART:ON_DEMAND");
+    if(result["games"].empty())result["mode"]="unavailable";
+    if(!context.alive())result["partial"]=true;
+    result["diagnostics"].push_back("RESULT:"+std::to_string(accepted)+(context.alive()?":DONE":":DEADLINE"));
+    if(result.dump().size()>reader_max_bytes){
+        result["trophies"]=Json::array();for(auto& game:result["games"])game["detailLoaded"]=false;
+        result["partial"]=true;result["diagnostics"].push_back("DETAILS:DEFERRED_FOR_BUDGET");
+    }
+    if(result.dump().size()>reader_max_bytes){
+        // Keep the prior accounting base instead of saving totals without the
+        // matching deduplication keys. A later query can safely replay the delta.
+        result.erase("_activity");result.erase("_activityRevision");result.erase("_sessions");
+        result["partial"]=true;result["diagnostics"].push_back("CACHE:HISTORY_LIMIT");
+    }
+#ifdef TROFY_READER_PAYLOAD
+    result["diagnostics"].insert(result["diagnostics"].begin(),"SOURCE:LOCAL_READER");
+#endif
+    return same_profile(profile)?result.dump():"{}";
+}
+#ifndef TROFY_READER_PAYLOAD
+namespace {std::atomic<bool> canceled{false},ready{false};std::mutex mutex;std::string completed;
+pthread_t worker{};bool started=false;unsigned selected=0;
+void* work(void*){char profile[9];snprintf(profile,sizeof(profile),"%08x",selected);
+    Roots roots{"/system_data/priv/appmeta",std::string("/user/home/")+profile+"/trophy2/nobackup/data",
+                "/user/trophy2/nobackup/conf","/system_data/priv/system_logger2/nobackup/database/sl2_log.db","/user/appmeta","/user/av_contents",std::string("/data/trofy/")+profile};
+    std::string data;
+#if !defined(TROFY_READER_TEST) && defined(TROFY_LOCAL_READER)
+    // Use one consistent source. A nonempty sandbox-visible subset must not
+    // suppress the foreground reader and masquerade as the whole collection.
+    data=read_through_loader(selected,canceled,3500);
+#else
+    data=collect(roots,selected,canceled,3500);
+#endif
+#if !defined(TROFY_READER_TEST)
+    if(!canceled.load()&&same_profile(selected))data=update_catalog(selected,data);
+#endif
+    {std::lock_guard<std::mutex> lock(mutex);completed=std::move(data);}ready=true;return nullptr;}
+}
+void start_collection(unsigned profile){if(started)return;selected=profile;ready=false;canceled=false;
+    pthread_attr_t attributes;int init=pthread_attr_init(&attributes);
+    if(init){std::lock_guard<std::mutex> lock(mutex);completed="{\"mode\":\"unavailable\",\"games\":[],\"trophies\":[],\"memories\":[],\"diagnostics\":[\"THREAD:INIT:"+std::to_string(init)+"\"]}";ready=true;return;}
+    int rc=pthread_attr_setstacksize(&attributes,2*1024*1024);if(!rc)rc=pthread_create(&worker,&attributes,work,nullptr);
+    pthread_attr_destroy(&attributes);started=!rc;
+    if(rc){std::lock_guard<std::mutex> lock(mutex);completed="{\"mode\":\"unavailable\",\"games\":[],\"trophies\":[],\"memories\":[],\"diagnostics\":[\"THREAD:CREATE:"+std::to_string(rc)+"\"]}";ready=true;}}
+bool collection_ready(){return ready.load();}
+std::string take_collection(){if(started&&ready){pthread_join(worker,nullptr);started=false;}std::lock_guard<std::mutex> lock(mutex);return std::move(completed);}
+void stop_collection(){canceled=true;if(started){pthread_join(worker,nullptr);started=false;}}
+void cancel_collection(){canceled=true;}
+#endif
+}

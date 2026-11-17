@@ -1,0 +1,17 @@
+{
+  "titleId": "PPSA09111",
+  "contentId": "UP9000-PPSA09111_00-TROFY00000000001",
+  "name": "Trofy",
+  "version": "00.003.042",
+  "render": {
+    "width": 1600,
+    "height": 900
+  },
+  "surface": {
+    "width": 1920,
+    "height": 1080
+  },
+  "timeoutSeconds": 0,
+  "filesystemAccess": "sandbox",
+  "networking": false
+}

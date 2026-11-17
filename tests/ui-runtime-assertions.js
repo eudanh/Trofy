@@ -1,0 +1,496 @@
+function check(value, label) {
+  if (!value) { __runtime_failed++; console.error("FAIL", __case, label); }
+}
+function textExists(text) { return [...__qa.nodes.values()].some(node => node.text === text); }
+function homeExists() { return JSON.parse(__ps5ReactInspect()).some(node => node.focusKey === "home-record"); }
+for (let frame = 0; frame < 650; frame++) {
+  NativeUI.tick(16);
+  __ps5ReactFrame(16);
+  NativeUI.commit();
+  if (frame === 0 && __case !== "render-error") check(textExists(__case==='locale-en'||__case==='locale-missing'?'Every game, a story.':__case==='locale-es'?'Cada juego, una historia.':__case==='locale-fr'?'Chaque jeu, une histoire.':"Cada jogo, uma história."), "test observes the initial splash");
+  if(frame===0&&__case!=="render-error")check(!__qa.animations.some(a=>a.duration===570),"logo stays static before ready");
+  if (frame === 100 && __case === "slow-media") {
+    check(!__qa.animations.some(a=>a.duration===570),"no ray animation while collecting");
+    check(textExists("Cada jogo, uma história."), "splash prepares the first previews while metadata is pending");
+    check(__qa.mediaReturned === 0, "slow captures still pending at first reveal");
+  }
+  if(frame===65&&["startup-visuals","startup-art-timeout"].includes(__case))check(textExists("Cada jogo, uma história."),"ready covers alone do not reveal missing hero/previews");
+  if(frame===300&&__case==="startup-visuals")check(!textExists("Cada jogo, uma história."),"ready first view reveals before a stalled image deadline");
+}
+check(!textExists("Cada jogo, uma história."), "splash removed");
+if(__case!=="render-error")check(__qa.animations.filter(a=>a.duration===570&&a.from===1&&a.target===0).length===6,"exactly one final burst of six rays");
+check(__qa.requests <= 2, "at most two metadata pages");
+if (__case === "render-error") {
+  check(textExists("Código: UI:RENDER"), "render error gives an explicit fallback");
+  check(__qa.errors.length > 0, "intentional render fault was caught");
+} else {
+  check(__qa.errors.length === 0, "no native UI exceptions");
+  if (__case !== "startup-timeout") check(homeExists(), "home survived data and media arrival");
+  else check(__qa.canceled > 0 && __qa.requests === 0, "startup timeout cancels collection");
+  if (["media", "slow-media", "catalog500"].includes(__case)) check(__qa.mediaReturned === 2, "metadata arrived without Date.parse");
+}
+if(__case.startsWith('locale-')){
+ const en=__case==='locale-en'||__case==='locale-missing',es=__case==='locale-es';
+ const frames=()=>{for(let i=0;i<30;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(textExists(en?'YOUR LAST GAME':es?'TU ÚLTIMO JUEGO':'VOTRE DERNIER JEU'),'native home is translated');
+ check(textExists('Configurações'),'console-provided game title is preserved');
+ check(__ps5ReactFocus("memory-PPSA00001-one"),"localized capture preview is reachable");
+ __ps5ReactDispatch("confirm");frames();
+ check(textExists(en?"○ Back":es?"○ Volver":"○ Retour"),"capture viewer translates the circle hint");
+ __ps5ReactDispatch("back");frames();
+ __ps5ReactDispatch('touchpad');frames();
+ check(textExists(en?'Settings':es?'Configuración':'Paramètres'),'settings translated');
+ check(textExists(en?'Hidden games':es?'Juegos ocultos':'Jeux masqués'),'hidden management translated');
+ for(const [choice,title] of [['en','Settings'],['es','Configuración'],['fr','Paramètres'],['pt-BR','Configurações']]){
+  check(__ps5ReactFocus('settings-language-'+choice),'manual language reachable '+choice);
+  __ps5ReactDispatch('confirm');frames();check(textExists(title),'language updates without restarting '+choice);
+ }
+ check(__ps5ReactFocus('settings-language-auto'),'Automatic reachable');__ps5ReactDispatch('confirm');frames();
+ check(textExists(en?'Settings':es?'Configuración':'Paramètres'),'Automatic returns to console language');
+ check(__ps5ReactFocus('settings-diagnostics'),'stable controller IDs across languages');__ps5ReactDispatch('confirm');frames();
+ check(textExists(en?'IMAGES / MEMORY':es?'IMÁGENES / MEMORIA':'IMAGES / MÉMOIRE'),'diagnostic translated');
+ __ps5ReactDispatch('back');frames();__ps5ReactDispatch('back');frames();
+ check(__ps5ReactFocus('home-record'),'localized game record reachable');__ps5ReactDispatch('confirm');frames();
+ check(textExists(en?'18 h played':es?'18 h jugadas':'18 h jouées'),'composed game playtime translated');
+ check(textExists(en?'PS5 · YOUR JOURNEY':es?'PS5 · TU RECORRIDO':'PS5 · VOTRE PARCOURS'),'game overview journey translated');
+ check(!textExists('Dados locais do perfil. Horas baseadas nas sessões registradas.'),'generated reader description translated');
+ check(__qa.errors.length===0,'localized UI has no native exceptions');
+}
+if (__case === "settings"||__case==="session-store"||__case==="persistent-settings") {
+  const advance = () => { for (let i = 0; i < 20; i++) { NativeUI.tick(16); __ps5ReactFrame(16); NativeUI.commit(); } };
+  __ps5ReactDispatch("touchpad"); advance();
+  check(textExists("Configurações") && textExists("Jogos ocultos"), "final settings rendered natively");
+  check(textExists("por eudanh"),"eudanh byline appears in shared settings footer");
+  check(!textExists("Padrão")&&!textExists("Modo noturno")&&!textExists("12 momentos")&&!textExists("Aparência")&&!textExists("Estalo")&&!textExists("Pluma"), "fixed defaults have no controls or decorative labels");
+  check([...__qa.nodes.values()].some(n=>/^v\d+\.\d+\.\d+$/.test(n.text??"")),"settings display the app version");
+  check(!textExists("Pôster claro")&&!textExists("Pôster imersivo"),"photo model selection exists only in photo mode");
+  if(__case==="session-store")check(textExists("Alterações apenas nesta sessão"),"nonpersistent preferences are explicit");
+  if(__case==="persistent-settings"){
+   check(__qa.earlyWrites===0,"defaults never overwrite preferences before hydration");
+   check(__qa.savedPreferences.length===1&&__qa.savedPreferences[0].theme==="blue"&&__qa.savedPreferences[0].sound===3&&__qa.savedPreferences[0].momentLimit===3&&__qa.savedPreferences[0].haptic===0&&__qa.savedPreferences[0].light===true&&__qa.savedPreferences[0].motion===true,"persisted settings hydrate before autosave");
+   check(textExists("Alterações salvas nesta instalação"),"asynchronous save acknowledgment reaches settings");
+  }
+  check(__ps5ReactFocus("settings-telegram"),"controller can focus Telegram");
+  for(let i=0;i<10;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}
+  check(textExists("@TrofyApp")&&[...__qa.nodes.values()].some(n=>n.imageName==="telegram-trofyapp"),"Telegram shows bundled QR and username");
+  check(__ps5ReactFocus("settings-github"),"controller can focus GitHub");
+  advance();
+  check(textExists("por eudanh")&&!textExists("PS5 React")&&textExists("github.com/eudanh/Trofy")&&[...__qa.nodes.values()].some(n=>n.imageName==="github-trofy"),"GitHub shows the repository QR and eudanh byline");
+  check(__ps5ReactFocus("settings-diagnostics"), "controller can focus diagnostics");
+  __ps5ReactDispatch("confirm"); advance();
+  check(textExists("IMAGENS / MEMÓRIA"), "diagnostic screen rendered natively");
+  if(__case==="session-store")check(textExists("CACHE:SESSION_ONLY"),"session storage explained in diagnostic");
+  check(!textExists("Tentar imagens novamente"), "manual image retry is not exposed");
+  __ps5ReactDispatch("back"); advance();
+  check(textExists("Configurações"), "back restores settings");
+  check(__qa.errors.length === 0, "settings and diagnostics have no native exceptions");
+}
+if (__case === "hero-cache") {
+  const advance = () => { for (let i = 0; i < 20; i++) { NativeUI.tick(16); __ps5ReactFrame(16); NativeUI.commit(); } };
+  check(__qa.heroRetains === 1, "one root-owned hero lease");
+  const heroNodes=[...__qa.nodes.entries()].filter(([id,node])=>node.imageName==="pc-background:PPSA00001");
+  check(heroNodes.length===1,"one home image, without a duplicate backing layer");
+  if(heroNodes.length===1){
+    const [id,node]=heroNodes[0];
+    const parent=[...__qa.children.entries()].find(([key,children])=>children.has(id));
+    const clip=parent&&__qa.nodes.get(parent[0]);
+    check(node.width===602&&node.height===654,"home image uses the full original 602x654 area");
+    check(clip?.width===602&&clip?.height===654,"home clipping reaches both the upper side and lower rounded corner");
+  }
+  for (const key of ["nav-games", "nav-trophies", "nav-gallery", "nav-home"]) {
+    check(__ps5ReactFocus(key), "focus navigation " + key);
+    __ps5ReactDispatch("confirm"); advance();
+    check((__qa.activeArt.get("mediaThumb:PPSA00001-one")??0)>=1,"root preview survives leaving Home");
+  }
+  check(__qa.heroRetains === 1, "navigation did not release/reacquire hero");
+  check(homeExists() && !textExists("Preparando imagem"), "hero immediately ready on return");
+  check(__ps5ReactFocus("memory-PPSA00001-one"), "focus a local photo");
+  __ps5ReactDispatch("confirm"); advance();
+  check(__qa.activeArt.get("mediaThumb:PPSA00001-one")===1,"photo overlay releases hidden duplicate preview lease while root preview remains");
+  __ps5ReactDispatch("back"); advance();
+  check(__qa.heroRetains === 1 && homeExists() && !textExists("Preparando imagem"), "photo roundtrip preserves the same hero");
+  check(__qa.errors.length === 0, "native library and image navigation have no exceptions");
+}
+if(__case==="carousel"){
+ const frames=(n)=>{for(let i=0;i<n;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus("nav-games"),"focus library tab");__ps5ReactDispatch("confirm");frames(40);
+ check(__ps5ReactFocus("library-cover-0"),"focus selected cover");
+ const covers=()=>JSON.parse(__ps5ReactInspect()).filter(n=>n.focusKey&&n.focusKey.startsWith("library-cover-"));
+ check(covers().length===12,"two full rows and next row mounted");
+ check(textExists("Sua biblioteca")&&textExists("3%")&&!textExists("da coleção"),"approved grid renders a compact percentage");
+ __ps5ReactDispatch("r2");frames(40);
+ check(textExists("Local game 9")&&!textExists("Local game 1"),"R2 changes the complete page");
+ check(covers().length===10&&covers().some(n=>n.focusKey==="library-cover-8"&&n.focused),"next page preserves focus on a visible cover");
+ __ps5ReactDispatch("l2");frames(40);
+ check(__ps5ReactFocus("library-cover-0"),"L2 returns to first page");
+ __ps5ReactDispatch("right");frames(3);
+ check(covers().some(n=>n.focusKey==="library-cover-1"&&n.focused),"right moves between square covers");
+ __ps5ReactDispatch("down");frames(3);
+ check(covers().some(n=>n.focusKey==="library-cover-5"&&n.focused),"down moves to the next row");
+ __ps5ReactDispatch("square");frames(20);
+ check(__ps5ReactFocus("action-trophies"),"trophy shortcut available in cover actions");
+ __ps5ReactDispatch("confirm");frames(40);check(textExists("Conquistadas")&&textExists("A conquistar"),"action opens game trophy filters");
+ __ps5ReactDispatch("back");frames(40);
+ check(covers().some(n=>n.focusKey==="library-cover-5"&&n.focused),"return preserves the focused cover");
+ const focused=key=>JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey===key&&n.focused);
+ const send=action=>{__ps5ReactDispatch(action);frames(15);};
+ send("confirm");check(focused("detail-Resumo"),"entry focuses Resumo");
+ send("down");check(focused("detail-summary-content"),"down enters Resumo");
+ send("up");check(focused("detail-Resumo"),"up returns to Resumo tab");
+ send("right");check(focused("detail-Troféus")&&textExists("Seus marcos"),"direction only moves tab focus");
+ send("confirm");check(focused("detail-Troféus")&&textExists("Troféus do jogo"),"X selects focused tab");
+ send("r1");check(focused("detail-Memórias"),"R1 activates and focuses Memórias");
+ send("down");check(focused("detail-Memórias"),"empty Memórias retains tab focus");
+ send("l1");check(focused("detail-Troféus"),"L1 restores trophy tab focus");
+ send("back");check(focused("library-cover-5"),"Circle restores same game cover");
+ check(__qa.errors.length===0,"square grid, focus and trophy action have no native errors");
+}
+if(__case==="hide-game"){
+ const frames=()=>{for(let i=0;i<35;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus("nav-games"),"library reachable");__ps5ReactDispatch("confirm");frames();
+ check(__ps5ReactFocus("library-cover-0"),"selected cover focused");__ps5ReactDispatch("square");frames();
+ check(textExists("Ocultar este jogo no Trofy"),"square opens cover actions");
+ check(__ps5ReactFocus("action-photo"),"photo action reachable with controller");__ps5ReactDispatch("confirm");frames();
+ check(textExists("Modo foto")&&textExists("Alterar modelo"),"photo mode is functional, not just a study");
+ check(__ps5ReactFocus("photo-stage"),"photo mode controller anchor reachable");__ps5ReactDispatch("back");frames();
+ __ps5ReactDispatch("square");frames();
+ check(__ps5ReactFocus("action-hide"),"hide action focusable");__ps5ReactDispatch("confirm");frames();
+ check(__qa.lastPreferences.hiddenGames?.includes("PPSA00001"),"hide is stored in preferences");
+ check(!textExists("Local game 1"),"hidden title removed from library");
+ __ps5ReactDispatch("touchpad");frames();
+ check(__ps5ReactFocus("settings-hidden"),"hidden games tab is reachable");
+ __ps5ReactDispatch("confirm");frames();
+ check(textExists("Jogos ocultos"),"hidden list is in its settings tab");
+ check(__ps5ReactFocus("restore-PPSA00001"),"restore action reachable");__ps5ReactDispatch("confirm");frames();
+ check(__qa.lastPreferences.hiddenGames?.length===0,"restore updates preferences");
+ check(__qa.errors.length===0,"hide/restore has no runtime errors");
+}
+if(__case==="warm-cache"){
+ const frames=()=>{for(let i=0;i<35;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__qa.prefetched>0,"covers prewarmed before entering library");
+ check(__ps5ReactFocus("nav-games"),"library reachable");__ps5ReactDispatch("confirm");frames();
+ check([...__qa.nodes.values()].some(n=>JSON.stringify(n).includes("pc-warm-PPSA00001")),"library uses native cached source");
+ check(__ps5ReactFocus("nav-trophies"),"trophy tab reachable");__ps5ReactDispatch("confirm");frames();
+ check(__ps5ReactFocus("nav-games"),"return library");__ps5ReactDispatch("confirm");frames();
+ check([...__qa.nodes.values()].some(n=>JSON.stringify(n).includes("pc-warm-PPSA00001")),"return reuses native cached source");
+ check(__qa.errors.length===0,"warm cache navigation has no runtime errors");
+}
+
+
+if(__case==='navigation'){
+ const frames=()=>{for(let i=0;i<25;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const hasFocus=key=>JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey===key&&n.focused);
+ check(hasFocus('nav-home'),'opening puts focus on the Home tab');
+ check(__renderedPixel(645,75)===0x0864F7,'opening paints the underline under Home');
+ __ps5ReactDispatch('l1');frames();check(hasFocus('nav-home'),'L1 at Home stays at the first tab');
+ check(__ps5ReactFocus('nav-stats'),'stats reachable');__ps5ReactDispatch('confirm');frames();
+ check(textExists('Beta'),'homebrew header carries the Beta badge');
+ __ps5ReactDispatch('r1');frames();check(hasFocus('nav-search')&&!textExists('Buscar na sua coleção'),'R1 reaches the magnifier');
+ __ps5ReactDispatch('l1');frames();check(hasFocus('nav-stats'),'L1 from magnifier goes back to journey');
+ __ps5ReactDispatch('r1');frames();__ps5ReactDispatch('r1');frames();check(hasFocus('nav-search'),'R1 at the magnifier stays at the last item');
+ __ps5ReactDispatch('right');frames();check(hasFocus('nav-search'),'Right at the magnifier stays at the last item');
+ __ps5ReactDispatch('confirm');frames();check(textExists('Buscar na sua coleção'),'Cross opens the keyboard');
+ __ps5ReactDispatch('r1');frames();check(textExists('Buscar na sua coleção'),'R1 keeps the search keyboard open');
+ __ps5ReactDispatch('l1');frames();check(hasFocus('nav-stats')&&!textExists('Buscar na sua coleção'),'L1 returns from search to the previous tab');
+ __ps5ReactDispatch('touchpad');frames();check(textExists('Configurações'),'touchpad opens settings');
+ check(!__ps5ReactFocus('nav-profile')&&!__ps5ReactFocus('nav-settings'),'profile and touchpad hint not selectable');
+ check(__qa.errors.length===0,'navigation has no exceptions');
+}
+if(__case==='feedback'){
+ const frames=()=>{for(let i=0;i<20;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-games'),'games reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('library-cover-0'),'first cover focusable');frames();__qa.pulses=0;
+ const route=[['right',1],['right',2],['right',3],['down',7],['left',6],['left',5],['left',4],['up',0]];
+ for(let i=0;i<route.length;i++){__ps5ReactDispatch(route[i][0]);frames();check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==='library-cover-'+route[i][1]&&n.focused),'direction reaches '+route[i][1]);check(__qa.pulses===i+1,'one haptic call for each real selection change');}
+ __ps5ReactDispatch('down');frames();__ps5ReactDispatch('down');frames();check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==='library-cover-8'&&n.focused),'down advances to the next page');
+ check(__ps5ReactFocus('library-cover-13'),'last cover reachable');frames();const before=__qa.pulses;
+ __ps5ReactDispatch('down');frames();check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==='library-cover-13'&&n.focused),'bottom stays on cover');check(__qa.pulses===before,'blocked movement emits no pulse');
+ __ps5ReactDispatch('up');frames();check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==='library-cover-9'&&n.focused),'up returns in list after bottom');
+ for(let i=0;i<3;i++){__ps5ReactDispatch('up');frames();}
+ const hasFocus=key=>JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey===key&&n.focused);
+ check(hasFocus('library-all'),'up from the first row reaches Todos');
+ __ps5ReactDispatch('right');frames();check(hasFocus('library-platinum'),'right reaches Platinados');
+ __ps5ReactDispatch('confirm');frames();check(textExists('1 jogos')&&hasFocus('library-platinum'),'platinum filter applies and keeps button focus');
+ __ps5ReactDispatch('left');frames();__ps5ReactDispatch('confirm');frames();
+ __ps5ReactDispatch('touchpad');frames();check(__ps5ReactFocus('settings-controller'),'controller panel reachable');frames();
+ __ps5ReactDispatch('right');frames();check(hasFocus('settings-vibration'),'right selects vibration');
+ __ps5ReactDispatch('confirm');frames();__ps5ReactDispatch('down');frames();__ps5ReactDispatch('confirm');frames();
+ check(__qa.vibration===false&&__qa.padPrefs.light===false,'effects persist as disabled');
+ check(__ps5ReactFocus('nav-games'),'games reachable after settings');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('library-cover-0'),'cover reachable with effects off');frames();
+ const silent=__qa.pulses;
+ __ps5ReactDispatch('right');frames();
+ check(__qa.pulses===silent&&__qa.squareHaptics===false&&!__qa.lights.at(-1)?.enabled,'both effects stay disabled in library');
+ __ps5ReactDispatch('touchpad');frames();check(__ps5ReactFocus('settings-controller'),'controller panel remains reachable');frames();
+ __ps5ReactDispatch('right');frames();__ps5ReactDispatch('confirm');frames();__ps5ReactDispatch('down');frames();__ps5ReactDispatch('confirm');frames();
+ check(__qa.vibration===true&&__qa.padPrefs.light===true,'both switches restore the original effects');
+ check(__qa.errors.length===0,'feedback sequence has no exceptions');
+}
+if(__case==='gallery'){
+ const frames=()=>{for(let i=0;i<40;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const tiles=()=>JSON.parse(__ps5ReactInspect()).filter(n=>n.focusKey?.startsWith('memory-'));
+ check(__ps5ReactFocus('nav-gallery'),'gallery reachable');__ps5ReactDispatch('confirm');frames();
+ check(textExists('Sua galeria')&&textExists('Fotos e clipes'),'album layout renders directly');
+ check(__ps5ReactFocus('gallery-album-PPSA00001'),'first album focusable');frames();
+ check(tiles().length===6,'four captures and next-row hint mounted');
+ __ps5ReactDispatch('down');frames();check(__ps5ReactFocus('gallery-album-PPSA00002'),'down selects next album');
+ check(tiles().every(n=>n.focusKey.includes('PPSA00002')),'right panel follows selected game');
+ __ps5ReactDispatch('r2');frames();check(__ps5ReactFocus('gallery-album-PPSA00003'),'R2 moves through albums from the list');
+ check(__qa.requests===3,'only selected album queried beyond first two startup pages');
+ check(__ps5ReactFocus('gallery-album-PPSA00001'),'return to first album');frames();__ps5ReactDispatch('confirm');frames();
+ check(tiles().some(n=>n.focusKey==='memory-PPSA00001-one'&&n.focused),'X enters first capture');
+ __ps5ReactDispatch('right');frames();__ps5ReactDispatch('down');frames();__ps5ReactDispatch('down');frames();
+ check(tiles().some(n=>n.focusKey==='memory-PPSA00001-5'&&n.focused),'D-pad scrolls to the next full row');
+ check(!tiles().some(n=>n.focusKey==='memory-PPSA00001-one'),'old rows unmount rather than loading every capture');
+ __ps5ReactDispatch('r2');frames();__ps5ReactDispatch('r2');frames();
+ check(tiles().some(n=>n.focusKey==='memory-PPSA00001-next-0'&&n.focused),'R2 crosses the metadata cursor boundary');
+ __ps5ReactDispatch('l2');frames();check(tiles().some(n=>n.focusKey==='memory-PPSA00001-10'&&n.focused),'L2 returns to previous capture batch');
+ __ps5ReactDispatch('confirm');frames();__ps5ReactDispatch('back');frames();check(textExists('Sua galeria'),'closing viewer returns to same gallery');
+ __ps5ReactDispatch('back');frames();check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==='gallery-album-PPSA00001'&&n.focused),'circle from grid returns to albums');
+ check(__qa.errors.length===0,'album gallery and cursor navigation have no errors');
+}
+if(__case==='gallery-empty'||__case==='catalog500'){
+ const frames=()=>{for(let i=0;i<35;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-gallery'),'gallery reachable');__ps5ReactDispatch('confirm');frames();
+ if(__case==='gallery-empty'){
+  check(textExists('Nenhuma captura acessível para este jogo e perfil.'),'empty selected album has a useful state');
+  check(__ps5ReactFocus('gallery-album-PPSA00001'),'empty album focusable');__ps5ReactDispatch('down');frames();
+  check(__ps5ReactFocus('memory-PPSA00002-one'),'another album still exposes its captures');
+ }else{
+  const nodes=JSON.parse(__ps5ReactInspect());
+  check(nodes.filter(n=>n.focusKey?.startsWith('gallery-album-')).length===4,'500-game collection only mounts four album covers');
+  check(nodes.filter(n=>n.focusKey?.startsWith('memory-')).length<=6,'large collection does not mount every capture');
+  check(__qa.requests===2,'large collection does not scan all game albums');
+ }
+ check(__qa.errors.length===0,'empty/large album gallery has no UI errors');
+}
+if(__case==='memory-diagnostics'){
+ const frames=()=>{for(let i=0;i<35;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ __ps5ReactDispatch('touchpad');frames();check(__ps5ReactFocus('settings-diagnostics'),'diagnostic reachable');__ps5ReactDispatch('confirm');frames();
+ check(textExists('CACHE_LIMIT:128 MiB  ORIGINAL_RESOLUTION:YES'),'diagnostic reports actual fallback cache limit');
+ check(textExists('ARENA_USED:180.0 / 256.0 MiB'),'diagnostic distinguishes heap capacity, live use and peak');
+ check(textExists('PIXELS_USED:99.0  PEAK:111.0 MiB'),'image use and image peak are explicit');
+ check(__qa.errors.length===0,'memory diagnostic has no UI errors');
+}
+if(__case==='trophy-controls'){
+ const frames=()=>{for(let i=0;i<20;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const dispatch=action=>{__ps5ReactDispatch(action);frames();};
+ const focused=key=>JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey===key&&n.focused);
+ check(__ps5ReactFocus('nav-trophies'),'trophies reachable');dispatch('confirm');
+ check(focused('trophy-filter-Todas'),'start on Todas');
+ dispatch('right');check(focused('trophy-filter-Conquistadas'),'D-pad moves on status row');dispatch('confirm');
+ dispatch('down');check(focused('trophy-game-all'),'down moves to games');
+ dispatch('up');check(focused('trophy-filter-Conquistadas'),'up returns to status');
+ dispatch('left');dispatch('confirm');
+ dispatch('r2');check(focused('trophy-filter-Todas'),'R2 preserves status-row focus');
+ dispatch('l2');check(focused('trophy-filter-Todas'),'L2 can return to all outside the game row');
+ dispatch('down');check(focused('trophy-game-all'),'start game row at all');
+ const gameKey=i=>'trophy-game-PPSA000'+String(i).padStart(2,'0');
+ for(let i=1;i<=14;i++){dispatch('right');check(focused(gameKey(i)),'D-pad crosses game window toward '+i);}
+ dispatch('right');check(focused(gameKey(14)),'last game does not wrap to all');
+ dispatch('confirm');dispatch('up');
+ check(focused('trophy-filter-Todas'),'up returns to Todas from last game');
+ dispatch('down');check(focused(gameKey(14)),'down restores the last focused game');
+ for(let i=13;i>=1;i--){dispatch('left');check(focused(gameKey(i)),'D-pad crosses back toward '+i);}
+ dispatch('left');check(focused('trophy-game-all'),'left can return to all');dispatch('confirm');
+ dispatch('down');check(focused('trophy-card-PPSA00001-0'),'down reaches first trophy');
+ dispatch('r2');check(focused('trophy-card-PPSA00001-6'),'R2 on trophy cards advances pages');
+ dispatch('up');check(focused('trophy-game-all'),'up returns to games even on later pages');
+ check(__qa.errors.length===0,'trophy controls have no exceptions');
+}
+
+if(__case==='search-keyboard'){
+ const frames=()=>{for(let i=0;i<20;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-search'),'search reachable');__ps5ReactDispatch('confirm');frames();
+ for(const key of ['search-key-0','search-key-1']){check(__ps5ReactFocus(key),'letter reachable');__ps5ReactDispatch('confirm');frames();}
+ check(textExists('AB'),'on-screen keyboard enters text');
+ __ps5ReactDispatch('square');frames();check(!textExists('AB'),'square deletes last letter');
+ __ps5ReactDispatch('triangle');frames();check(textExists('A '),'triangle inserts space');
+ __ps5ReactDispatch('l2');frames();check(textExists('Nome do jogo…'),'L2 clears query');
+ check(__ps5ReactFocus('search-key-11'),'L reachable');__ps5ReactDispatch('confirm');frames();
+ __ps5ReactDispatch('r2');frames();check(textExists('Sua biblioteca')&&!textExists('Buscar na sua coleção'),'R2 submits and closes keyboard');
+ check(__ps5ReactFocus('library-clear-search'),'an active search provides a reset button');
+ __ps5ReactDispatch('confirm');frames();check(!__ps5ReactFocus('library-clear-search')&&textExists('Local game 2'),'clearing restores the full library');
+ check(__ps5ReactFocus('library-search'),'reopen search');__ps5ReactDispatch('confirm');frames();
+ __ps5ReactDispatch('back');frames();check(!textExists('Buscar na sua coleção'),'circle cancels');
+ check([5,6,7,8].every(id=>__qa.cues.includes(id))&&__qa.pulses===0,'keyboard uses four distinct cues without rumble');
+ check(__qa.errors.length===0,'keyboard has no native errors');
+}
+if(__case==='nav-sound'){
+ const frames=()=>{for(let i=0;i<25;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ let entryTones=__qa.tones;
+ check(__ps5ReactFocus('nav-trophies'),'trophies reachable');__ps5ReactDispatch('confirm');frames();
+ check(__qa.tones-entryTones===1,'entering Conquistas plays exactly one sound');
+ check(__ps5ReactFocus('trophy-filter-Todas'),'filter reachable');frames();let tones=__qa.tones;
+ __ps5ReactDispatch('right');frames();check(__qa.tones>tones,'trophy direction produces sound');tones=__qa.tones;
+ __ps5ReactDispatch('r2');frames();check(__qa.tones>tones,'game trigger produces sound without moving focus');
+ check(__ps5ReactFocus('nav-gallery'),'gallery reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('memory-PPSA00001-one'),'first gallery thumbnail reachable');frames();tones=__qa.tones;
+ __ps5ReactDispatch('right');frames();check(__qa.tones>tones,'gallery direction produces sound');
+ entryTones=__qa.tones;check(__ps5ReactFocus('nav-trophies'),'return to trophies');__ps5ReactDispatch('confirm');frames();
+ check(__qa.tones-entryTones===1,'returning from gallery plays exactly one sound');
+ check(__qa.pulses===0,'gallery and trophy navigation use sound only');
+ check(__ps5ReactFocus('nav-games'),'games reachable for header sound test');__ps5ReactDispatch('confirm');frames();
+ entryTones=__qa.tones;__ps5ReactDispatch('r1');frames();check(__qa.tones-entryTones===1,'R1 from games to trophies emits one tone');
+ __ps5ReactDispatch('r1');frames();entryTones=__qa.tones;__ps5ReactDispatch('l1');frames();check(__qa.tones-entryTones===1,'L1 from gallery to trophies emits one tone');
+ check(__qa.errors.length===0,'navigation sound has no errors');
+}
+if(__case==='image-reuse'){
+ const frames=(n=80)=>{for(let i=0;i<n;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const initialReads=new Map(__qa.imageReads);
+ for(const key of ['nav-games','nav-trophies','nav-gallery','nav-home']){
+  check(__ps5ReactFocus(key),'cached screen reachable '+key);__ps5ReactDispatch('confirm');frames();
+  check((__qa.activeArt.get('mediaThumb:PPSA00001-one')??0)>=1,'home preview stays referenced across tabs');
+ }
+ for(const [id,reads] of initialReads)if(id.startsWith('mediaThumb:')&&__qa.activeArt.get(id))check(__qa.imageReads.get(id)===reads,'pinned preview was never reread '+id);
+ check(__ps5ReactFocus('nav-games'),'games reachable');__ps5ReactDispatch('confirm');frames();
+ for(const cover of ['library-cover-0','library-cover-1','library-cover-0']){
+  check(__ps5ReactFocus(cover),'game cover reachable '+cover);__ps5ReactDispatch('confirm');frames();
+  check([...__qa.nodes.values()].some(n=>n.imageName?.startsWith('pc-background:')),'wallpaper visible');
+  __ps5ReactDispatch('back');frames(20);
+ }
+ check(__qa.imageReads.get('background:PPSA00002')===1,'visited game wallpaper loaded only once');
+ check(__qa.errors.length===0,'image return paths have no UI errors');
+}
+
+if(__case==='photo-controls'){
+ const frames=()=>{for(let i=0;i<20;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-games'),'library reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('library-cover-0'),'cover reachable');__ps5ReactDispatch('square');frames();
+ check(__ps5ReactFocus('action-photo'),'photo action reachable');__ps5ReactDispatch('confirm');frames();
+ check(textExists('MINHA JORNADA'),'light poster initially shown');
+ __ps5ReactDispatch('confirm');frames();check(!textExists('Ajuste vendo o pôster no lugar'),'X does not enter editing');
+ __ps5ReactDispatch('square');frames();check(textExists('EM JOGO'),'square switches to immersive poster');
+ __ps5ReactDispatch('square');frames();
+ check(textExists('MINHA JORNADA')&&[...__qa.nodes.values()].some(n=>n.imageName==='photo-editorial-fade'),'square switches to the editorial poster');
+ __ps5ReactDispatch('square');frames();
+ check(textExists('MINHA JORNADA')&&![...__qa.nodes.values()].some(n=>n.imageName==='photo-editorial-fade'),'square cycles back to the original light poster');
+ __ps5ReactDispatch('triangle');frames();
+ check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==='photo-edit'&&n.focused),'triangle enters a controller-focused crop editor');
+ function editImage(){return [...__qa.nodes.entries()].find(([id,n])=>n.imageName==='pc-background:PPSA00001'&&[...__qa.children.entries()].some(([parent,children])=>children.has(id)&&__qa.nodes.get(parent)?.width===1600))?.[1];}
+ const first=editImage();check(!!first,'expanded editor image is present');const left=first?.left,width=first?.width;
+ const posterImage=()=>[...__qa.nodes.entries()].find(([id,n])=>n.imageName==='pc-background:PPSA00001'&&[...__qa.children.entries()].some(([parent,children])=>children.has(id)&&__qa.nodes.get(parent)?.width===450))?.[1];
+ check(textExists('MINHA JORNADA')&&textExists('Local game 1'),'poster information remains visible during adjustment');
+ check(first?.width===posterImage()?.width&&first?.height===posterImage()?.height&&first?.left===575+posterImage()?.left&&first?.top===50+posterImage()?.top,'outside dimmed image is exactly aligned with the unchanged poster');
+ __ps5ReactDispatch('confirm');frames();check(textExists('Ajuste vendo o pôster no lugar'),'X does not commit editing');
+ __ps5ReactDispatch('right');frames();check(editImage()?.left>left,'D-pad shifts the image within the crop');
+ __ps5ReactDispatch('r2');frames();check(editImage()?.width>width,'R2 zooms in');
+ for(let i=0;i<30;i++){__ps5ReactDispatch('r2');frames();}
+ check(textExists('Zoom 200% · 100–200%'),'zoom-in stops at 200 percent');
+ for(let i=0;i<40;i++){__ps5ReactDispatch('l2');frames();}
+ check(textExists('Zoom 100% · 100–200%'),'zoom-out stops at minimum fill');
+ __ps5ReactDispatch('triangle');frames();check(textExists('MINHA JORNADA')&&!textExists('Ajuste vendo o pôster no lugar'),'triangle fixes the crop and returns to poster');
+ __ps5ReactDispatch('triangle');frames();const saved=editImage()?.left;
+ __ps5ReactDispatch('left');frames();__ps5ReactDispatch('back');frames();
+ check(textExists('MINHA JORNADA'),'circle cancels editing without closing photo mode');
+ __ps5ReactDispatch('triangle');frames();check(editImage()?.left===saved,'cancel restores the last committed crop');
+ __ps5ReactDispatch('triangle');frames();__ps5ReactDispatch('back');frames();
+ check(textExists('Sua biblioteca')&&!textExists('Modo foto'),'circle returns to library outside editor');
+ check(__qa.errors.length===0,'photo controls have no native errors');
+}
+if(__case==='photo-shortcut'){
+ const frames=()=>{for(let i=0;i<20;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-games'),'library reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('library-cover-0'),'cover focused');frames();check(__qa.squareEnabled===true,'gesture enabled only on library cover');
+ __ps5ReactDispatch('square-progress-0');frames();__ps5ReactDispatch('square-progress-50');frames();
+ check(!textExists('Ações do jogo')&&!textExists('Modo foto'),'holding does not open actions prematurely');
+ check((__qa.activeArt.get('background:PPSA00001')??0)>1,'square hold requests the selected wallpaper before opening photo mode');
+ const tones=__qa.tones,pulses=__qa.pulses;
+ __ps5ReactDispatch('square-cancel');__ps5ReactDispatch('square-hold');frames();
+ check(textExists('Modo foto')&&textExists('MINHA JORNADA'),'long press opens photo directly');
+ check(__qa.tones===tones+1&&__qa.pulses===pulses+1,'one completion tone and small pulse');
+ check(__qa.photoSounds===1,'photo uses its dedicated bubble sound');
+ check(__qa.squareEnabled===false,'photo model square keeps its normal immediate action');
+ __ps5ReactDispatch('back');frames();
+ __ps5ReactDispatch('square-progress-0');frames();__ps5ReactDispatch('square-cancel');__ps5ReactDispatch('square');frames();
+ check(textExists('Ações do jogo')&&!textExists('MINHA JORNADA'),'released short press opens only actions');
+ check(__qa.errors.length===0,'photo shortcut has no UI errors');
+}
+if(__case==='photo-memory'){
+ const frames=()=>{for(let i=0;i<25;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-games'),'library reachable');__ps5ReactDispatch('confirm');frames();
+ const coverRefs=()=>[...__qa.activeArt].filter(([id,refs])=>id.startsWith('cover:')&&refs>0).length;
+ check(coverRefs()>=12,'visible library holds twelve cover leases');
+ check(__ps5ReactFocus('library-cover-1'),'second game reachable');__ps5ReactDispatch('square');frames();
+ check(__ps5ReactFocus('action-photo'),'photo action reachable');__ps5ReactDispatch('confirm');frames();
+ check(coverRefs()>=8&&coverRefs()<14,'photo keeps the bounded opening covers resident');
+ check(__qa.activeArt.get('background:PPSA00002')===1,'photo wallpaper has a live lease');
+ check([...__qa.nodes.values()].some(n=>n.imageName==='pc-background:PPSA00002'),'original wallpaper is displayed');
+ __ps5ReactDispatch('triangle');frames();check(textExists('Ajuste vendo o pôster no lugar'),'photo editor remains active outside disabled library artwork context');
+ __ps5ReactDispatch('triangle');frames();__ps5ReactDispatch('back');frames();
+ check(coverRefs()>=12,'return restores visible library references');
+ check(__qa.errors.length===0,'photo memory ownership has no UI errors');
+}
+if(__case==='photo-pending'){
+ const frames=()=>{for(let i=0;i<25;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ check(__ps5ReactFocus('nav-games'),'library reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('library-cover-1'),'second game focused');__ps5ReactDispatch('square');frames();
+ check(__ps5ReactFocus('action-photo'),'photo action reachable');__ps5ReactDispatch('confirm');frames();
+ const poster=()=>[...__qa.nodes.entries()].find(([id,n])=>n.imageName==='pc-cover:PPSA00002'&&[...__qa.children.entries()].some(([parent,children])=>children.has(id)&&__qa.nodes.get(parent)?.width===450));
+ check(!poster(),'cover is never shown while wallpaper is pending');
+ check(textExists('Preparando papel de parede…'),'wallpaper loading state appears outside the poster');
+ __ps5ReactDispatch('triangle');frames();check(!textExists('Ajuste vendo o pôster no lugar'),'do not commit framing against a temporary image');
+ __qa.wallpaperResolved=true;frames();
+ check(!!poster(),'cover appears only after wallpaper lookup reports unavailable');
+ check(textExists('Compartilhe no X com #trofy'),'sharing hint appears in photo mode');
+ __ps5ReactDispatch('back');frames();check(textExists('Sua biblioteca'),'photo mode returns to the library');
+ for(const game of [0,1]){
+  check(__ps5ReactFocus('library-cover-'+game),'game reachable on revisit');
+  __ps5ReactDispatch('square');frames();
+  check(__ps5ReactFocus('action-photo'),'photo action reachable on revisit');
+  __ps5ReactDispatch('confirm');
+  for(let i=0;i<25;i++){
+   NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();
+   check(!textExists('Preparando papel de parede…'),'settled wallpaper lookup stays settled on revisit');
+  }
+  __ps5ReactDispatch('back');frames();
+ }
+ check(__qa.errors.length===0,'pending-wallpaper fallback has no UI errors');
+}
+if(__case==="gallery-window"){
+ const frames=n=>{for(let i=0;i<n;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const hasFocus=id=>JSON.parse(__ps5ReactInspect()).some(n=>n.focused&&n.focusKey===id);
+ check(__ps5ReactFocus('nav-gallery'),'gallery reachable');__ps5ReactDispatch('confirm');frames(10);
+ check(__ps5ReactFocus('gallery-album-PPSA00001'),'first game reachable');
+ const returns=__qa.mediaReturned;
+ for(let i=2;i<=9;i++){__ps5ReactDispatch('down');frames(2);check(hasFocus('gallery-album-PPSA0000'+i),'gallery immediately selects game '+i);}
+ check(__qa.mediaReturned===returns,'focus moved before the delayed thumbnails arrived');
+ __ps5ReactDispatch('up');frames(2);check(hasFocus('gallery-album-PPSA00008'),'reverse to the previous album immediately');
+ check(__qa.errors.length===0,'moving with media pending has no runtime errors');
+}
+if(__case==="trophy-detail"){
+ const frames=()=>{for(let i=0;i<25;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const hasFocus=(id)=>JSON.parse(__ps5ReactInspect()).some(n=>n.focused&&n.focusKey===id);
+ check(__ps5ReactFocus('nav-trophies'),'trophy screen reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('trophy-card-PPSA00001-0001'),'linked trophy reachable');__ps5ReactDispatch('confirm');frames();
+ check(__ps5ReactFocus('trophy-media-next'),'first row has next');__ps5ReactDispatch('confirm');frames();
+ check(hasFocus('memory-PPSA00001-linked-4'),'second row focuses first capture');
+ check(__ps5ReactFocus('trophy-media-next'),'second row has next cursor');__ps5ReactDispatch('confirm');frames();
+ check(hasFocus('memory-PPSA00001-linked-next-0'),'second native page focuses first capture');
+ const requests=__qa.requests;
+ __ps5ReactDispatch('confirm');frames();check(textExists('Linked capture 0'),'viewer opens');
+ __ps5ReactDispatch('back');frames();
+ check(hasFocus('memory-PPSA00001-linked-next-0')&&__qa.requests===requests,'viewer returns to the same cursor and capture without a new request');
+ check(__ps5ReactFocus('trophy-media-previous'),'previous native page available');__ps5ReactDispatch('confirm');frames();
+ check(hasFocus('memory-PPSA00001-linked-4'),'previous cursor restores its last row');
+ check(__qa.errors.length===0,'trophy detail has no runtime errors');
+}
+if(__case==="search-keyboard"){
+ const frames=()=>{for(let i=0;i<25;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ const hasFocus=(id)=>JSON.parse(__ps5ReactInspect()).some(n=>n.focused&&n.focusKey===id);
+ const blue=0x0864F7;
+ check(__ps5ReactFocus('nav-home'),'home navigation reachable');frames();
+ const homeTab=JSON.parse(__ps5ReactInspect()).find(n=>n.focusKey==='nav-home'&&n.focused);
+ check(homeTab&&__renderedPixel(homeTab.x+Math.floor(homeTab.width/2),homeTab.y+50)===blue,'the native underline is painted under the focused tab');
+ check(__ps5ReactFocus('nav-search'),'search remains reachable');__ps5ReactDispatch('confirm');frames();
+ const before=__qa.animations.length;
+ check(hasFocus('search-key-27'),'numeric row starts with 1');
+ check(__renderedPixel(313,339)===blue&&__renderedPixel(345,339)===blue,'the native plate covers the focused number');
+ __ps5ReactDispatch('right');frames();check(hasFocus('search-key-28'),'right selects 2');
+ check(__renderedPixel(387,339)===blue&&__renderedPixel(313,339)!==blue,'the plate moves to the next key and clears the old one');
+ __ps5ReactDispatch('down');frames();check(hasFocus('search-key-22'),'down selects W');
+ check(__qa.animations.length>before,'keyboard movement animates in native renderer');
+ check(__ps5ReactFocus('search-key-space'),'space key reachable');frames();
+ check(__renderedPixel(350,622)===blue&&__renderedPixel(980,622)===blue,'the plate reaches both ends of the native spacebar');
+}
+console.log(JSON.stringify({ test: __case, passed: __runtime_failed === 0, dateParse: typeof Date.parse, memoryLimitMiB: 24, metadataPages: __qa.requests, splashRemoved: !textExists("Cada jogo, uma história.") }));

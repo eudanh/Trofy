@@ -1,0 +1,91 @@
+// Host-only transport faults; never linked into the PS5 package.
+#include "../native/reader_broker.hpp"
+#include "../native/reader_protocol.hpp"
+#include "../native/system_language.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cerrno>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <chrono>
+namespace {int mode=0,closed=0,destroyed=0,terminated=0,error=EAGAIN;std::string reply;size_t offset=0;std::atomic<bool>* cancel=nullptr;trofy::ReaderFrame art_request{};}
+extern "C" {
+extern const unsigned char trofy_reader_elf[64]={0x7f,'E','L','F'};
+extern const unsigned long trofy_reader_elf_size=64;
+int sceNetInit(){return 0;}int sceNetTerm(){terminated++;return 0;}
+int sceNetPoolCreate(const char*,int size,int){assert(size==65536);return 1;}
+int sceNetPoolDestroy(int){destroyed++;return 0;}
+int sceNetSocket(const char*,int family,int type,int protocol){assert(family==2&&type==1&&protocol==6);return 2;}
+int sceNetSocketClose(int){closed++;return 0;}
+int sceNetSetsockopt(int,int,int,const void*,unsigned){return 0;}
+int* sceNetErrnoLoc(){return &error;}
+int sceNetConnect(int,const void* address,unsigned size){
+    const auto p=static_cast<const unsigned char*>(address);
+    assert(size==16&&p[0]==16&&p[1]==2&&p[2]==0x23&&p[3]==0x3d&&p[4]==127&&p[5]==0&&p[6]==0&&p[7]==1);
+    return mode==1?-1:0;
+}
+int sceNetSend(int,const void* data,size_t size,int){
+    if(size==64){reply=mode==7?"NOPE":"TFY3";offset=0;}
+    if(size==24){auto request=*static_cast<const trofy::ReaderFrame*>(data);
+        assert(request.reserved==trofy::language_tag(trofy::reader_language_id.load()));
+        if(mode>=8&&mode<14){assert(!memcmp(request.magic,"TFA3",4));art_request=request;reply.clear();offset=0;return size;}
+        assert(!memcmp(request.magic,mode==14?"TFS4":"TFQ2",4));
+        if(mode==6)assert(request.amount<=550&&request.amount>0);
+        std::string json="{\"mode\":\"unavailable\",\"games\":[],\"trophies\":[],\"memories\":[]}";
+        if(mode==14)json="{\"stored\":true}";
+        trofy::ReaderFrame frame{{'T','F','R','2'},request.profile,request.nonce,static_cast<unsigned>(json.size()),0};
+        if(mode==2)frame.nonce++;if(mode==3)frame.amount=trofy::reader_max_bytes+1;
+        reply.assign(reinterpret_cast<const char*>(&frame),sizeof frame);reply+=json;offset=0;
+        if(mode==4)reply.resize(30);
+    }
+    if(mode>=8&&mode<14&&size==16+sizeof(trofy::ArtWireRequest)){
+        auto batch=static_cast<const trofy::ArtWireBatch*>(data);assert(batch->count==1&&batch->requests[0].kind==1);
+        trofy::ArtWireImage image{0,2,3,0};
+        trofy::ReaderFrame frame{{'T','F','I','3'},art_request.profile,art_request.nonce,40,0};
+        if(mode==9)frame.nonce++;if(mode==10)image.width=8193;if(mode==11)image.index=1;
+        reply.assign(reinterpret_cast<const char*>(&frame),sizeof frame);
+        reply.append(reinterpret_cast<const char*>(&image),sizeof image);
+        const unsigned pixels[6]={0xff123456,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456};
+        reply.append(reinterpret_cast<const char*>(pixels),sizeof pixels);offset=0;
+        if(mode==13)reply.resize(41);
+    }return static_cast<int>(size);
+}
+int sceNetRecv(int,void* bytes,size_t size,int){
+    if(mode==5){*cancel=true;return -1;}
+    if(mode==6&&reply=="TFY3"&&offset==0)std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    auto count=std::min<size_t>({size,7,reply.size()-offset});
+    memcpy(bytes,reply.data()+offset,count);offset+=count;return static_cast<int>(count);
+}
+}
+int main(){
+    std::atomic<bool> invalid_budget_cancel{false};
+    auto invalid_budget=trofy::read_original_batch(1,invalid_budget_cancel,1000,{{"cover","PPSA00001"}},192*1024*1024);
+    assert(invalid_budget.size()==1&&!invalid_budget[0].error.empty()&&closed==0);
+    for(mode=0;mode<8;mode++){
+        std::atomic<bool> stop{false};cancel=&stop;offset=0;reply.clear();
+        auto result=trofy::read_through_loader(1,stop,1000);
+        if(mode==0||mode==6)assert(result.find("LOADER:")==std::string::npos);
+        if(mode==1)assert(result.find("LOADER:CONNECT")!=std::string::npos);
+        if(mode==2||mode==3)assert(result.find("LOADER:INVALID_FRAME")!=std::string::npos);
+        if(mode==4)assert(result.find("LOADER:SHORT_RESULT")!=std::string::npos);
+        if(mode==5)assert(result.find("LOADER:NOT_READY")!=std::string::npos);
+        if(mode==7)assert(result.find("LOADER:UNSUPPORTED_PROTOCOL:RX_4E4F5045")!=std::string::npos);
+        assert(closed==mode+1&&destroyed==mode+1&&terminated==mode+1);
+    }
+    for(mode=8;mode<14;mode++){
+        std::atomic<bool> stop{false};cancel=&stop;offset=0;reply.clear();
+        auto result=trofy::read_original_batch(1,stop,1000,{{"cover","PPSA00001"}},mode==12?4:1024);
+        assert(result.size()==1);
+        if(mode==8){assert(result[0].error.empty()&&result[0].image.width==2&&result[0].image.height==3);
+            assert(result[0].image.argb==std::vector<unsigned>(6,0xff123456));}
+        else assert(result[0].image.argb.empty()&&!result[0].error.empty());
+        assert(closed==mode+1&&destroyed==mode+1&&terminated==mode+1);
+    }
+    mode=14;std::atomic<bool> stop{false};
+    auto saved=trofy::read_through_loader(1,stop,1000,{"","preferences","{\"theme\":\"night\"}"});
+    assert(saved=="{\"stored\":true}");
+    auto invalid=trofy::read_through_loader(1,stop,1000,{"","preferences",std::string(4097,'x')});
+    assert(invalid.find("STORE:INVALID_REQUEST")!=std::string::npos);
+    puts("PASS: loopback, fragmented replies, startup time budget, protocol/nonce/size rejection, cancellation and cleanup");
+}

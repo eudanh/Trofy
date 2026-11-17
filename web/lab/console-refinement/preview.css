@@ -1,0 +1,23 @@
+.trofy-canvas button[data-trofy-focus^="nav-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="detail-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="trophy-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="activity-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="stats-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus="library-all"]:focus-visible,
+.trofy-canvas button[data-trofy-focus="library-platinum"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="search-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="settings-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="restore-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="gallery-album-"]:focus-visible,
+.trofy-canvas button[data-trofy-focus^="memory-"]:focus-visible {
+  outline: none;
+}
+
+.trofy-canvas button[data-trofy-focus^="search-"]:active {
+  scale: .95;
+  filter: brightness(.88);
+}
+
+.preview-note a {
+  display: none;
+}

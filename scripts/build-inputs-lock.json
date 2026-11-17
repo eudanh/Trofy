@@ -1,0 +1,17 @@
+{
+  "repository": "eudanh/Trofy",
+  "release_tag": "build-inputs-v1",
+  "assets": {
+    "platform": {
+      "filename": "ps5-homebrew-ui-4bd9425.bundle",
+      "sha256": "1f9ccb5756dec9099a73e7722f69cb460b29c56109813fac1b832dae3f97b048",
+      "revision": "4bd942579dd981b3df9c740438489ca6a614ddc0",
+      "upstream": "https://github.com/blackbearreloaded/ps5-homebrew-ui.git"
+    },
+    "opengl": {
+      "filename": "opengl.tar.gz",
+      "sha256": "f93643c04c843d56143b00951df1f8042ea7706ae9f19e4e9abf158e1ead77c5",
+      "upstream": "https://github.com/blackbearreloaded/ps5-opengl/releases/download/v1.0.0/ps5-opengl-sdk-1.0.0.tar.gz"
+    }
+  }
+}

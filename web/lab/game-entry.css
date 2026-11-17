@@ -1,0 +1,10 @@
+.lab-app{position:relative;width:1600px;height:900px;overflow:hidden}
+.lab-game-entry{position:absolute;z-index:8;border-radius:16px;overflow:hidden;pointer-events:none;box-shadow:0 0 24px #6cb1ff42;contain:layout paint}
+.lab-game-entry img{display:block;width:100%;height:100%;object-fit:cover;object-position:center;pointer-events:none}
+.lab-game-ambient{position:absolute;inset:0;width:1600px;height:900px;pointer-events:none;overflow:hidden}
+.lab-game-ambient img{width:100%;height:100%;object-fit:cover;object-position:center;opacity:var(--lab-art-opacity);mask-image:radial-gradient(ellipse at 50% 48%,transparent 15%,#0008 65%,#000 100%)}
+.lab-game-ambient:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,var(--lab-detail-bg),transparent 20%,transparent 83%,var(--lab-detail-bg))}
+.lab-detail-content{position:absolute;inset:0;width:1600px;height:900px}
+.lab-app-entering .lab-detail-content{animation:lab-enter-content 360ms cubic-bezier(.2,.72,.18,1) 50ms both}
+@keyframes lab-enter-content{from{opacity:0;transform:translateY(12px) scale(.992)}to{opacity:1;transform:translateY(0) scale(1)}}
+html[data-trofy-motion="reduced"] .lab-app-entering .lab-detail-content{animation:none}html[data-trofy-motion="reduced"] .lab-game-entry{display:none}

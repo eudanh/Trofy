@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizePreferences} from "../trofy/preferences.ts";
+test("final defaults replace all experimental settings, preserving hidden games and photo model",()=>{
+ const p=normalizePreferences({theme:"night",motion:false,momentLimit:12,haptic:4,light:false,sound:-1,hiddenGames:["PPSA00001","PPSA00001","../bad"],photoStyle:"cinematic"});
+ assert.deepEqual(p,{theme:"blue",motion:false,momentLimit:3,haptic:0,light:false,vibration:true,sound:3,language:"auto",hiddenGames:["PPSA00001"],photoStyle:"cinematic"});
+ assert.deepEqual(normalizePreferences({...p,sound:0,haptic:2,photoStyle:"ceramic"}),{...p,photoStyle:"ceramic"});
+ assert.equal(normalizePreferences({photoStyle:"diagonal"}).photoStyle,"editorial");
+ assert.equal(normalizePreferences({photoStyle:"editorial"}).photoStyle,"editorial");
+ assert.equal(normalizePreferences({photoStyle:"unknown"}).photoStyle,"ceramic");
+ assert.equal(normalizePreferences(null).motion,true);assert.equal(normalizePreferences(null).sound,3);assert.equal(normalizePreferences("invalid").haptic,0);
+});
+test("controller effects default on and independently survive a save and reload",()=>{
+ const stored=normalizePreferences(JSON.parse(JSON.stringify(normalizePreferences({vibration:false}))));
+ assert.equal(stored.haptic,-1);assert.equal(stored.light,true);
+ const lightsOff=normalizePreferences({...stored,vibration:true,light:false});
+ assert.equal(lightsOff.haptic,0);assert.equal(lightsOff.light,false);
+});
+
+
+test("manual language persists while missing or invalid choices follow the console",()=>{
+ for(const language of ["pt-BR","en","es","fr"] as const)assert.equal(normalizePreferences(JSON.parse(JSON.stringify(normalizePreferences({language})))).language,language);
+ for(const language of [undefined,"auto","ar",42])assert.equal(normalizePreferences({language}).language,"auto");
+});

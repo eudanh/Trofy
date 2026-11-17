@@ -1,0 +1,13 @@
+{
+  "reference": "https://github.com/ps5-payload-dev/sdk/tree/v0.42/crt",
+  "files": {
+    "patch.c": "a9cf1814874f3c2c4b337a23270a80ff159b2e6247f9781018bbe1def1845deb",
+    "patch.h": "19398a4ac71942c6f361bc5eb12d634305ea7932f9d26bb14142cf666c5e4082",
+    "kernel.h": "db044ad2b2f8ecdcbd05a863a3a0eb90beb0f1fae787bf48bab9bfe21652d7eb",
+    "payload.h": "e4803d043c38fbb60f2d027501d572db9b81a14af0b09b460129cbc84ecb617d",
+    "syscall.h": "463fc16da04c2b7b98a41cbf71e0901faa32a4a9a19421a52bc27dfb52186577",
+    "klog.h": "19fc44e52797d1a1f9959f5f7e6dee6006f600486f4bae451db862510a2cbe11",
+    "kernel.c": "6006a0b30a0360bffd204f7d954e8a6a27ea4acd0b1760ebd08a21148cd0b646",
+    "crt.c": "c07e7632be1b24e55cae9dde3355f1a7d6b7c05751b3fc841f7640ac13f56bc3"
+  }
+}

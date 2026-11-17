@@ -1,0 +1,29 @@
+name: Problema no Trofy
+description: Relatar uma falha com diagnóstico e contexto
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versão do Trofy
+      description: Informe a versão e, se possível, o SHA256 do pacote instalado.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Firmware e carregador
+      description: Informe firmware, carregador e versão do kstuff, se souber.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: O que aconteceu e como reproduzir
+      description: Inclua a tela usada, passos, frequência e resultado esperado.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Foto do diagnóstico
+      description: Configurações > Diagnóstico > Pausar para fotografar. Anexe a tela inteira, legível. Não envie bancos, saves, credenciais ou arquivos do console.
