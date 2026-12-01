@@ -62,3 +62,13 @@ Microsoft JPEG XR jxrlib, revision f7521879862b9085318e814c6157490dd9dbbdb4, BSD
 bcdec by Sergii Kudlai, revision 80859ed3b7afb1c527a2a99d70c61457bea72d0c, MIT/public domain. Used to read native-resolution DDS wallpapers. The full license accompanies the package.
 
 The PC preview uses React and React DOM, both MIT licensed.
+
+## CJK interface fonts
+
+TrofyCJKkr, TrofyCJKsc and TrofyCJKjp are renamed subsets of Noto Sans CJK 2.004 by Adobe and Google, under the SIL Open Font License 1.1. Original notices are preserved in trofy/assets/Noto-CJK-OFL.txt. Source URLs, original hashes and subset hashes are recorded in trofy/assets/cjk-fonts.json. These subsets cover the translated interface; console-provided game and trophy text is never translated.
+
+## On-demand updater TLS dependencies
+
+The optional on-demand updater helper links Mbed TLS 3.6.4 (The Mbed TLS Contributors, Apache-2.0 OR GPL-2.0-or-later, https://github.com/Mbed-TLS/mbedtls/releases/tag/v3.6.4) and embeds the Mozilla CA Root Certificate bundle extracted via curl's `mk-ca-bundle` (`cacert-2026-11-05.pem`, MPL-2.0, https://curl.se/docs/caextract.html) so GitHub HTTPS certificates are verified directly without relying on the console's elevated `libSceSsl` store. Source hashes are pinned in scripts/updater-dependencies.json and licenses accompany the console package.
+
+

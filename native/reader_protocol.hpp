@@ -21,13 +21,13 @@ inline bool reader_frame(const ReaderFrame& f,const char* magic,unsigned profile
 // Only request frames may carry this small, tagged language enum. Responses
 // retain the original strict reserved==0 validation.
 inline unsigned language_tag(int id) {
-    return 0x544c0000u | (id==7||id==17?1u:id==3||id==20?2u:id==2||id==22?3u:4u);
+    return 0x544c0000u | (id==7||id==17?1u:id==3||id==20?2u:id==2||id==22?3u:id==0?5u:id==9?6u:id==11?7u:id==4?8u:id==5?9u:id==8?10u:4u);
 }
 inline bool reader_request_frame(const ReaderFrame& f,const char* magic,unsigned max) {
-    if(f.reserved && (f.reserved<0x544c0001u||f.reserved>0x544c0004u))return false;
+    if(f.reserved && (f.reserved<0x544c0001u||f.reserved>0x544c000au))return false;
     auto copy=f;copy.reserved=0;return reader_frame(copy,magic,f.profile,f.nonce,max);
 }
 inline int request_language_id(const ReaderFrame& f) {
-    return f.reserved==0x544c0001u?17:f.reserved==0x544c0002u?3:f.reserved==0x544c0003u?2:1;
+    return f.reserved==0x544c0001u?17:f.reserved==0x544c0002u?3:f.reserved==0x544c0003u?2:f.reserved==0x544c0005u?0:f.reserved==0x544c0006u?9:f.reserved==0x544c0007u?11:f.reserved==0x544c0008u?4:f.reserved==0x544c0009u?5:f.reserved==0x544c000au?8:1;
 }
 }

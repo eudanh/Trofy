@@ -11,6 +11,7 @@ interface Lease { token: number; source?: string; error?: string; pending?: bool
 interface ArtworkBridge {
   memory?():{heapCapacity:number;heapUsed:number;heapPeak:number;allocationFailures:number;pixelUsed:number;pixelPeak:number;pixelLimit:number};
   blurBackdrop?():string|null;
+  blurAsset?(kind: ArtKind, key: string):string|null;
   clearBackdrop?():void;
   peek?(kind: ArtKind, key: string): Lease | null;
   prefetch?(kind: ArtKind, key: string): void;

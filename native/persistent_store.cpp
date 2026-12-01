@@ -1,4 +1,7 @@
 #include "persistent_store.hpp"
+#ifdef TROFY_WEB_HELPER
+#include <sys/file.h>
+#endif
 #include "catalog_merge.hpp"
 #if defined(PROSPERO) && !defined(TROFY_STORE_SESSION_ONLY) && !defined(TROFY_DISK_HELPER)
 #error Native title storage must use the reviewed session-only backend until a compatible descriptor-relative disk API is validated.
@@ -145,7 +148,22 @@ std::string cached_catalog(unsigned profile){std::lock_guard<std::mutex> lock(st
 std::string public_catalog(const std::string& bytes){auto j=parse_catalog(bytes);if(!valid_catalog(j))return bytes;for(auto key:{"_activity","_activityRevision","_sessions","_store"})j.erase(key);for(auto& g:j["games"]){g.erase("sourceRevision");g.erase("trophyBinding");}return j.dump();}
 std::string update_catalog(unsigned profile,const std::string& fresh){std::lock_guard<std::mutex> lock(store_mutex);auto value=parse_catalog(fresh);auto old=catalog(profile);if(!valid_catalog(value)){if(valid_catalog(old)){old["partial"]=true;old["diagnostics"]=CatalogJson::array({"CACHE:REFRESH_INVALID"});return old.dump();}return fresh;}auto merged=merge_catalog(old,value,profile);remember_revisions(profile,merged);auto bytes=merged.dump();if(bytes.size()>index_limit||!write_slot(profile,"index.json",bytes.data(),bytes.size())){merged["diagnostics"].push_back("CACHE:WRITE_UNAVAILABLE");return merged.dump();}return bytes;}
 std::string cached_preferences(unsigned profile){std::lock_guard<std::mutex> lock(store_mutex);auto b=read_slot(profile,"preferences.json",4096);return {b.begin(),b.end()};}
-bool save_preferences(unsigned profile,const std::string& value){if(value.empty()||value.size()>4096)return false;auto j=CatalogJson::parse(value,nullptr,false);if(!j.is_object()||j.size()>12)return false;std::lock_guard<std::mutex> lock(store_mutex);return write_slot(profile,"preferences.json",value.data(),value.size());}
+#ifdef TROFY_WEB_HELPER
+std::string cached_catalog_revision(unsigned profile){
+    std::lock_guard<std::mutex> lock(store_mutex);
+    FD dir(directory(profile,false));if(dir.value<0)return {};
+    FD file(openat(dir.value,"index.json",O_RDONLY|O_NOFOLLOW|O_CLOEXEC));struct stat value{};
+    if(file.value<0||fstat(file.value,&value)||!S_ISREG(value.st_mode)||value.st_nlink!=1||value.st_size<=0||static_cast<std::uint64_t>(value.st_size)>index_limit)return {};
+    return std::to_string(value.st_ino)+":"+std::to_string(value.st_size)+":"+std::to_string(value.st_mtim.tv_sec)+":"+std::to_string(value.st_mtim.tv_nsec);
+}
+int web_profile_lease(unsigned profile){
+    const int fd=directory(profile,false);
+    if(fd<0)return -1;
+    if(flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return -1;}
+    return fd;
+}
+#endif
+bool save_preferences(unsigned profile,const std::string& value){if(value.empty()||value.size()>4096)return false;auto j=CatalogJson::parse(value,nullptr,false);if(!j.is_object()||j.size()>24)return false;std::lock_guard<std::mutex> lock(store_mutex);return write_slot(profile,"preferences.json",value.data(),value.size());}
 bool cached_artwork(unsigned profile,const std::string& kind,const std::string& title,OriginalImage& image,std::size_t budget){
  if((kind!="cover"&&kind!="background")||!catalog_title(title))return false;std::lock_guard<std::mutex> lock(store_mutex);FD dir(directory(profile,false));if(dir.value<0)return false;
  FD file(openat(dir.value,(kind+"-"+title+".argb").c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));struct stat before{},after{};unsigned header[6]{};

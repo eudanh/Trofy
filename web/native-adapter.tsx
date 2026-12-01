@@ -321,10 +321,9 @@ export function Preview({ children, lab = false, strictNavigation = false }: { c
     let wasUsable=false;
     let activePad: number | undefined;
     const repeat = new ControllerRepeater();
-    let previousFocus=document.activeElement;
     const sendKey = (key: string) => {
-      if(key.startsWith("square-progress-")){globalThis.__trofyFeedback?.holdPulse?.(Math.max(.01,Number(key.slice(16))/100));}
-      if(key==="square-cancel"){globalThis.__trofyFeedback?.holdPulse?.(0); if(!document.activeElement?.getAttribute("data-trofy-focus")?.startsWith("library-cover-"))return;}
+      if(key.startsWith("square-progress-"))globalThis.__trofyFeedback?.holdPulse?.(Math.max(.01,Number(key.slice(16))/100));
+      else if(key==="square-cancel")globalThis.__trofyFeedback?.holdPulse?.(0);
       const scopes = [...document.querySelectorAll<HTMLElement>("[data-focus-scope]")];
       const scope = activeNavigationScope(scopes,strictNavigation);
       let target = document.activeElement as HTMLElement | null;
@@ -339,11 +338,6 @@ export function Preview({ children, lab = false, strictNavigation = false }: { c
       const pad = [...(navigator.getGamepads?.() ?? [])].find(pad => pad?.connected);
       if (!!pad !== connected) { connected = !!pad; setController(connected); }
       if (pad?.index !== activePad) { repeat.reset(); activePad = pad?.index; }
-      if(document.activeElement!==previousFocus){
-        repeat.cancelSquare();
-        sendKey("square-cancel");
-        previousFocus=document.activeElement;
-      }
       if (pad && !document.hidden && document.hasFocus()) {
         for (const key of repeat.step(sampleController(pad), now,globalThis.__trofyFeedback?.squareHoldEnabled?.()??false)) sendKey(key);
       } else {

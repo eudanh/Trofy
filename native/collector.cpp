@@ -398,7 +398,7 @@ Json activity(const std::string& path,unsigned profile,const Context& context,bo
         auto title=text(log,"appTitleId",9),session=text(log,"appSessionId",128),category=text(log,"appCategoryType",40);
         if((!identifier(title,"PPSA",9)&&!identifier(title,"CUSA",9))||session.empty()
            ||(category!="ps5_native_game"&&category!="ps4_native_game"))continue;
-        if(title=="PPSA09111"||title=="PPSA99873")continue;
+        if((title=="PPSA09111"||title=="PPSA99873"))continue;
         auto& entry=sessions[title+":"+session];entry.title=title;
         auto raw=column(1);std::string date(raw.begin(),raw.end());
         auto event=column(0);bool ended=std::string(event.begin(),event.end())=="ApplicationSessionEnd";
@@ -455,6 +455,29 @@ std::string capture_format(const Roots& roots,unsigned profile,const std::string
     return suffix;
 }
 }
+#ifdef TROFY_WEB_HELPER
+std::string web_capture_page(const Roots& roots,unsigned profile,const std::string& game,
+                             const std::string& cursor,const std::string& binding,const std::string& trophies){
+    if(roots.media.empty()||!same_profile(profile))return {};
+    std::atomic<bool> canceled{false};
+    Context context{canceled,Clock::now()+std::chrono::milliseconds(350)};
+    auto rows=Json::parse(trophies,nullptr,false);
+    if(!rows.is_array())return {};
+    Json page={{"games",Json::array({Json{{"id",game}}})},{"trophies",std::move(rows)},
+               {"memories",Json::array()},{"diagnostics",Json::array()},{"partial",false}};
+    collect_captures(roots,profile,context,page,{{game,binding}},cursor,"");
+    if(!same_profile(profile))return {};
+    return page.dump();
+}
+int open_web_capture(const Roots& roots,unsigned profile,const std::string& key,std::uint64_t& size){
+    std::atomic<bool> canceled{false};
+    Context context{canceled,Clock::now()+std::chrono::milliseconds(800)};
+    if(!same_profile(profile)||capture_format(roots,profile,key,context).empty()||!context.alive())return -1;
+    File file(roots.media+"/"+key,key.starts_with("video/")?8ULL*1024*1024*1024:64ULL*1024*1024);
+    if(file.fd<0||file.original.st_size<=0||!file.stable()||!same_profile(profile))return -1;
+    size=file.original.st_size;int fd=file.fd;file.fd=-1;return fd;
+}
+#endif
 ArtSource read_original_source(const Roots& roots,unsigned profile,const ArtRequest& request,std::atomic<bool>& cancel,int budget_ms){
     Context context{cancel,Clock::now()+std::chrono::milliseconds(std::min(budget_ms,4000))};
     if(!same_profile(profile)||!context.alive())return {};
@@ -561,14 +584,18 @@ std::string collect(const Roots& roots,unsigned profile,std::atomic<bool>& cance
         std::string id=e->d_name;if(identifier(id,"PPSA",9)||identifier(id,"CUSA",9))titles.insert(id);}closedir(dir);}
     unsigned accepted=0,complete_details=0;size_t snapshot_bytes=0;
     std::map<std::string,std::string> game_bindings;
+    auto last_played=[&](const std::string& id){
+        if(times.contains(id)){auto s=text(times[id],"lastPlayed",40);if(!s.empty())return s;}
+        if(previous_games.contains(id)){auto s=text(previous_games[id],"lastPlayed",40);if(s!="Indisponível")return s;}
+        return std::string{};
+    };
     std::vector<std::string> ordered(titles.begin(),titles.end());
-    std::stable_sort(ordered.begin(),ordered.end(),[&](const auto& a,const auto& b){
-        return (times.contains(a)?text(times[a],"lastPlayed",40):"")>(times.contains(b)?text(times[b],"lastPlayed",40):"");});
+    std::stable_sort(ordered.begin(),ordered.end(),[&](const auto& a,const auto& b){return last_played(a)>last_played(b);});
     for(const auto& title:ordered){
         if(!same_profile(profile)){cancel=true;return "{}";}
         if(!context.alive()||accepted>=1024){result["partial"]=true;break;}
         auto base=roots.metadata+"/"+title;File param(base+"/param.json",65536);
-        if(title=="PPSA09111"||title=="PPSA99873")continue;
+        if((title=="PPSA09111"||title=="PPSA99873"))continue;
         auto config=parse(param.read(0,param.fd>=0?param.original.st_size:0,context));
         bool installed=text(config,"titleId",9)==title;
         if(!installed&&!times.contains(title)&&!previous_games.contains(title))continue;
@@ -594,10 +621,18 @@ std::string collect(const Roots& roots,unsigned profile,std::atomic<bool>& cance
         bool detail_candidate=false;
         File definition(roots.definitions+"/"+npwr+"/TROPHY.UCP",64*1024*1024);
         auto source_revision=revision(param)+"/"+npwr+"/"+revision(state)+"/"+revision(definition);
-        bool reused=previous_games.contains(title)&&text(previous_games[title],"sourceRevision",250)==source_revision&&previous_games[title].value("detailLoaded",false);
+        bool has_cached_revision=previous_games.contains(title)&&text(previous_games[title],"sourceRevision",250)==source_revision;
+        bool reused_detail=has_cached_revision&&previous_games[title].value("detailLoaded",false);
+        bool reused_summary=!reused_detail&&!detail_loaded&&has_cached_revision
+            &&(previous_games[title].value("trophiesKnown",false)||previous_games[title].value("total",0u)>0);
+        bool reused=reused_detail||reused_summary;
         if(reused){
-            const auto& previous=previous_games[title];earned=previous.value("earned",0u);total=previous.value("total",0u);unknown=previous.value("unknownTrophies",0u);detail_loaded=true;
-            if(cached.contains("trophies")&&cached["trophies"].is_array())for(const auto& t:cached["trophies"])if(t.is_object()&&text(t,"gameId",9)==title)trophies.push_back(t);
+            const auto& previous=previous_games[title];earned=previous.value("earned",0u);total=previous.value("total",0u);unknown=previous.value("unknownTrophies",0u);
+            if(reused_detail){
+                detail_loaded=true;
+                if(cached.contains("trophies")&&cached["trophies"].is_array())for(const auto& t:cached["trophies"])if(t.is_object()&&text(t,"gameId",9)==title)trophies.push_back(t);
+            }
+            observed=true;
             game_bindings[title]=npwr;
         }
         std::vector<State> states;
@@ -645,8 +680,8 @@ std::string collect(const Roots& roots,unsigned profile,std::atomic<bool>& cance
                 game_bindings[title]=npwr;
             }else{
                 trophies=Json::array();result["partial"]=true;
-                if(detail_candidate)detail_loaded=false;
-                else earned=total=unknown=0;
+                detail_loaded=false;
+                if(!detail_candidate)earned=total=unknown=0;
             }
             observed=true;
         }

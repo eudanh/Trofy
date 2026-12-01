@@ -5,7 +5,7 @@ Testes no console relatados somente no firmware **13.60**. Outros firmwares
 e carregadores não estão validados. Testes automáticos no PC não equivalem
 a execução física deste pacote.
 
-Persistência própria somente em `/data/trofy/`: índice, preferências, capas e fundos.
+Persistência própria somente em `/data/trofy/`: índice, preferências e capas.
 Sem alteração de permissões de pastas nem modificação dos dados de jogos,
 saves, troféus ou capturas. O leitor temporário usa a inicialização de processo
 do SDK comunitário; veja as fontes e os créditos.

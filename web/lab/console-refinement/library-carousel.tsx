@@ -2,30 +2,24 @@ import {SelectionRail,Slide} from "./selection";
 // Approved square library, shared by console and PC preview.
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 
-import {FocusScope,View,Svg,Circle,Path,useFocus,useNavigationEvents} from "@ps5-react/core";
+import {FocusScope,View,Svg,Path,Circle,useFocus,useNavigationEvents} from "@ps5-react/core";
 
 import {ControlHint,Footer} from "../../../trofy/footer";
 import {ConsoleHeader} from "./console-header";
 import {Artwork,Box,Button,Empty,Icon,Label} from "../../../trofy/ui";
 import {gameHours,normalized,percent} from "../../../trofy/model";
-import type {Game} from "../../../trofy/model";
 import {ringPath} from "../../../trofy/visual-geometry";
+import type {Game} from "../../../trofy/model";
 import {PhotoMode} from "../../../trofy/photo-mode";
 import {playTone,playPhotoBlup,pulsePad,useExperience} from "../../../trofy/experience";
 
 import type {ScreenProps} from "./screens";
 import {useCollectionPage} from "../../../trofy/collection-pages";
 import {ArtworkActivity,prefetchArtwork} from "../../../trofy/original-art";
-type Props=ScreenProps&{onPhotoVisibilityChange?:(visible:boolean)=>void;index:number;setIndex:(i:number)=>void;filter:boolean;setFilter:(value:boolean)=>void;query:string;clearQuery:()=>void;search:()=>void;openTrophies:(g:Game)=>void};
-export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,setFilter,query,clearQuery,search,onPhotoVisibilityChange}:Props){
+type Props=ScreenProps&{index:number;setIndex:(i:number)=>void;filter:boolean;setFilter:(value:boolean)=>void;query:string;search:()=>void;openTrophies:(g:Game)=>void};
+export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,setFilter,query,search}:Props){
  const {focus,focusedKey}=useFocus();const {preferences,update}=useExperience();
  const [actions,setActions]=useState<Game|null>(null),[photo,setPhoto]=useState<Game|null>(null);
- const photoVisible=!!photo;
- useLayoutEffect(()=>{
-  if(!photoVisible)return;
-  onPhotoVisibilityChange?.(true);
-  return ()=>onPhotoVisibilityChange?.(false);
- },[photoVisible,onPhotoVisibilityChange]);
  const [holdProgress,setHoldProgress]=useState<number|null>(null);
  const platinum=new Set(s.trophies.filter(t=>t.tier==="platinum"&&t.earned&&t.stateKnown!==false).map(t=>t.gameId));
  const list=s.games.filter(g=>(!filter||platinum.has(g.id))&&normalized(g.title).includes(normalized(query)));
@@ -43,13 +37,8 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
  useEffect(()=>{if(photo||!selected)return;const timer=setTimeout(()=>prefetchArtwork("background",selected.id),400);return()=>clearTimeout(timer);},[selected?.id,photo]);
  useEffect(()=>{try{if(selected)globalThis.__trofyFeedback?.light(selected.id,preferences.light);}catch{}},[selected?.id,preferences.light]);
  useEffect(()=>()=>{try{globalThis.__trofyFeedback?.light("",false);}catch{}},[]);
- useLayoutEffect(()=>{setHoldProgress(null);try{globalThis.__trofyFeedback?.squareHold?.(!actions&&!photo&&!!selected&&!!focusedKey?.startsWith("library-cover-"),preferences.haptic>=0);}catch{}return()=>{try{globalThis.__trofyFeedback?.squareHold?.(false);}catch{}};},[actions,photo,selected?.id,focusedKey,preferences.haptic]);
+ useEffect(()=>{setHoldProgress(null);try{globalThis.__trofyFeedback?.squareHold?.(!actions&&!photo&&!!selected&&!!focusedKey?.startsWith("library-cover-"),preferences.haptic>=0);}catch{}return()=>{try{globalThis.__trofyFeedback?.squareHold?.(false);}catch{}};},[actions,photo,selected?.id,focusedKey,preferences.haptic]);
  function move(next:number){if(!list.length)return;focusCover.current=true;select(next);}
- function resetFilters(){
-  if(query||filter)playTone(preferences.sound);
-  if(query)clearQuery();
-  if(filter)setFilter(false);
- }
  function closeActions(){setActions(null);focusCover.current=true;}
  function openPhoto(game:Game){if(preferences.sound>=0)playPhotoBlup();setPhoto(game);setActions(null);}
  // The native focus manager routes D-pad movement before scope button actions.
@@ -57,12 +46,8 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
  useNavigationEvents(event=>{if(actions||photo||(event.type!=="blocked"&&event.type!=="move")||!focusedKey?.startsWith("library-cover-"))return;if(event.direction==="down"&&Math.floor(pos/4)<Math.floor((list.length-1)/4))move(Math.min(pos+4,list.length-1));else if(event.direction==="up"&&pos>=4)move(pos-4);});
  return <FocusScope autoFocus={false} onAction={(a:string)=>{
   if(actions||photo)return false;
+  if(a.startsWith("square-progress-")&&focusedKey?.startsWith("library-cover-")){const n=Number(a.slice(16));if(Number.isFinite(n))setHoldProgress(Math.max(0,Math.min(100,n)));return true;}
   if(a==="square-cancel"){setHoldProgress(null);return true;}
-  if(a.startsWith("square-progress-")&&focusedKey?.startsWith("library-cover-")){
-   const progress=Number(a.slice(16));
-   if(Number.isFinite(progress))setHoldProgress(Math.max(0,Math.min(100,progress)));
-   return true;
-  }
   if(a==="square-hold"&&selected&&focusedKey?.startsWith("library-cover-")){setHoldProgress(null);if(preferences.haptic>=0)pulsePad(0);openPhoto(selected);return true;}
   if(a==="square"&&selected&&focusedKey?.startsWith("library-cover-")){playTone(preferences.sound);setActions(selected);return true;}
   if(a==="triangle"){search();return true;}
@@ -79,35 +64,23 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
    <ArtworkActivity active={!photo}>
    <ConsoleHeader p={p} s={s} page="games" home={false} go={go} search={search} library/>
    <Box x={180} y={100} w={600}><Label size={39} bold color={p.ink}>Sua biblioteca</Label><Label size={18} color={p.muted} style={{marginTop:5}}>{list.length} jogos{query?` · “${query}”`:""}</Label></Box>
-   <Box x={1044} y={129} w={450}><View style={{flexDirection:"row",gap:14}}>
+   <Box x={1044} y={129} w={380}><View style={{flexDirection:"row",gap:14}}>
     <SelectionRail p={p} radius={24} height={49} gap={14} selected={filter?"library-platinum":"library-all"} choices={[
-     {id:"library-all",label:"Todos",width:84,activate:resetFilters,navigation:{nextFocusUp:"nav-games",nextFocusDown:list.length?"library-cover-"+pos:"library-all"}},
+     {id:"library-all",label:"Todos",width:84,activate:()=>{if(filter){playTone(preferences.sound);setFilter(false);}},navigation:{nextFocusUp:"nav-games",nextFocusDown:list.length?"library-cover-"+pos:"library-all"}},
      {id:"library-platinum",label:"Platinados",width:126,activate:()=>{if(!filter){playTone(preferences.sound);setFilter(true);}},navigation:{nextFocusRight:"library-search",nextFocusUp:"nav-games",nextFocusDown:list.length?"library-cover-"+pos:"library-platinum"}}
     ]}/>
-    <Button p={p} focusKey="library-search" nextFocusLeft="library-platinum" nextFocusRight={query?"library-clear-search":"library-search"} nextFocusUp="nav-search" nextFocusDown={list.length?`library-cover-${pos}`:"library-search"}
+    <Button p={p} focusKey="library-search" nextFocusLeft="library-platinum" nextFocusRight="library-search" nextFocusUp="nav-search" nextFocusDown={list.length?`library-cover-${pos}`:"library-search"}
      label="Buscar jogo" onPress={search}><Icon name="search" color={p.ink}/></Button>
-    {query?<Button p={p} focusKey="library-clear-search" label="Limpar busca"
-     nextFocusLeft="library-search" nextFocusRight="library-clear-search" nextFocusUp="nav-search"
-     nextFocusDown={list.length?`library-cover-${pos}`:"library-clear-search"}
-     onPress={()=>{focus("library-all");resetFilters();}} style={{backgroundColor:p.soft}}>
-      <Icon name="close" size={18} color={p.muted}/><Label color={p.ink} size={16}>Limpar busca</Label>
-    </Button>:null}
    </View></Box>
    <Box x={166} y={182} w={1264} h={672} style={{overflow:"hidden"}}>
    {visible.map((entry,i)=>{
     const game=selected&&entry.id===selected.id?selected:entry;
-    const n=start+i,col=i%4,row=Math.floor(i/4);
-    return <View key={game.id} focusable focusKey={`library-cover-${n}`} nextFocusUp={n<4?(filter?"library-platinum":"library-all"):`library-cover-${n}`} nextFocusDown={`library-cover-${n}`} nextFocusLeft={col?`library-cover-${n-1}`:`library-cover-${n}`} nextFocusRight={col<3&&i+1<visible.length?`library-cover-${n+1}`:`library-cover-${n}`} onFocus={()=>{if(n!==pos)select(n);}} onPress={()=>{setIndex(n);open(game);}} accessibilityLabel={`Abrir registro de ${game.title}`} style={{position:"absolute",left:14+col*330,top:10+row*316,width:228,height:329,padding:0,backgroundColor:"transparent"}}>
+    const n=start+i,col=i%4,row=Math.floor(i/4),active=n===pos;
+    return <View key={game.id} focusable focusKey={`library-cover-${n}`} nextFocusUp={n<4?(filter?"library-platinum":"library-all"):`library-cover-${n}`} nextFocusDown={`library-cover-${n}`} nextFocusLeft={col?`library-cover-${n-1}`:`library-cover-${n}`} nextFocusRight={col<3&&i+1<visible.length?`library-cover-${n+1}`:`library-cover-${n}`} onFocus={()=>{if(n!==pos)select(n);}} onPress={()=>open(game)} accessibilityLabel={`Abrir registro de ${game.title}`} style={{position:"absolute",left:14+col*330,top:10+row*316,width:228,height:329,padding:0,backgroundColor:"transparent"}}>
      <Box w={228} h={228}>
       <Box x={6} y={6}><Artwork game={game} width={216} height={216} fit="contain" radius={6}/></Box>
      </Box>
-     {n===pos&&holdProgress!==null?<Box x={76} y={76} w={76} h={76} c="#071426E8"
-      style={{borderRadius:38,alignItems:"center",justifyContent:"center",pointerEvents:"none"}}>
-      <Svg width={60} height={60} viewBox="0 0 60 60"><Circle cx={30} cy={30} r={27} fill="none" stroke="#FFFFFF44" strokeWidth={3}/>
-       {holdProgress>0?<Path d={ringPath(60,holdProgress/100)} fill="none" stroke="#FFFFFF" strokeWidth={3}/>:null}
-      </Svg>
-      <Box x={24} y={25}><Icon name="square" size={28} color="#FFFFFF"/></Box>
-     </Box>:null}
+     {active&&holdProgress!==null?<Box x={76} y={76} w={76} h={76} c="#071426DB" style={{borderRadius:38,alignItems:"center",justifyContent:"center"}}><Svg width={60} height={60} viewBox="0 0 60 60"><Circle cx={30} cy={30} r={27} fill="none" stroke="#FFFFFF44" strokeWidth={3}/><Path d={ringPath(60,holdProgress/100)} fill="none" stroke="#FFFFFF" strokeWidth={3}/></Svg><Box x={24} y={25}><Icon name="square" size={28} color="#FFFFFF"/></Box></Box>:null}
      <Box x={6} y={238} w={216} h={80} style={{overflow:"hidden"}}>
       <Label translate={false} size={18} bold color={p.ink} lines={1} style={{width:216}}>{game.title}</Label>
       <Box y={31} w={120}><View style={{flexDirection:"row",gap:8,alignItems:"center"}}><Icon name="clock" size={18} color={p.muted}/><Label size={16} color={p.muted}>{gameHours(game)}</Label></View></Box>
@@ -116,7 +89,7 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
      </Box>
     </View>;
    })}
-   <Slide rect={{x:17+pos%4*330,y:13+Math.floor((pos-start)/4)*316,width:222,height:222}} border borderWidth={4} radius={9} color={p.accent} visible={!!selected&&!!focusedKey?.startsWith("library-cover-")} layer={2}/>
+   <Slide rect={{x:17+pos%4*330,y:13+Math.floor((pos-start)/4)*316,width:222,height:222}} border radius={9} color={p.accent} visible={!!selected&&!!focusedKey?.startsWith("library-cover-")} layer={2}/>
    </Box>
    {!list.length?<Box x={244} y={300}><Empty p={p} title="Nenhum jogo neste filtro" subtitle="Volte a Todos ou faça outra busca."/></Box>:null}
    <Footer background={p.card} right={list.length?<Label size={14} color={p.muted}>{pos+1} de {list.length} jogos</Label>:undefined}>
@@ -135,7 +108,6 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
    </FocusScope></Box>:null}
    </ArtworkActivity>
    {photo?<PhotoMode game={photo} s={s} close={()=>{setPhoto(null);focusCover.current=true;}}/>:null}
-
   </Box>
  </FocusScope>;
 }

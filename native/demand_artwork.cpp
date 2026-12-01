@@ -48,13 +48,20 @@ std::size_t cache_budget=trofy::original_cache_budget;
 std::size_t peak_pixels=0;
 std::uint64_t frame=0,touch=0;
 std::vector<std::uint32_t> card_pixels;
-std::uint64_t card_retire=0;
+std::string card_source,card_asset_key;
+std::uint64_t card_retire=0,card_gen=0;
 bool card_loaded=false;
+void unload_card_backdrop(){
+    if(card_loaded&&!card_source.empty())er_image_unload(card_source.c_str());
+    card_pixels.clear();card_pixels.shrink_to_fit();card_source.clear();card_asset_key.clear();card_loaded=false;card_retire=0;
+}
 JSValue blur_backdrop(JSContext* ctx,JSValueConst,int,JSValueConst*){
-    if(card_loaded){card_retire=0;return JS_NewString(ctx,"trofy-card-backdrop");}
+    if(card_loaded&&card_asset_key.empty()){card_retire=0;return JS_NewString(ctx,card_source.c_str());}
+    unload_card_backdrop();
     card_pixels=trofy_card_blur(er_software_framebuffer(),1600,900);
-    if(card_pixels.empty()||!er_image_load_argb("trofy-card-backdrop",card_pixels.data(),200,112,true)){card_pixels.clear();return JS_NULL;}
-    card_loaded=true;card_retire=0;return JS_NewString(ctx,"trofy-card-backdrop");
+    std::string next="trofy-card-backdrop-"+std::to_string(++card_gen);
+    if(card_pixels.empty()||!er_image_load_argb(next.c_str(),card_pixels.data(),200,112,true)){card_pixels.clear();return JS_NULL;}
+    card_source=std::move(next);card_asset_key.clear();card_loaded=true;card_retire=0;return JS_NewString(ctx,card_source.c_str());
 }
 JSValue clear_backdrop(JSContext*,JSValueConst,int,JSValueConst*){if(card_loaded)card_retire=frame+3;return JS_UNDEFINED;}
 bool configured=false,started=false;
@@ -189,6 +196,21 @@ JSValue peek(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv){
     auto kind=js_string(ctx,argv[0]),key=js_string(ctx,argv[1]);if(!valid(kind,key))return JS_NULL;
     auto asset=peek_asset(kind,key);return asset?state(ctx,0,asset):JS_NULL;
 }
+JSValue blur_asset(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv){
+    if(argc!=2||!same_profile())return JS_NULL;
+    auto kind=js_string(ctx,argv[0]),key=js_string(ctx,argv[1]);if(!valid(kind,key))return JS_NULL;
+    auto id=kind+":"+key;
+    if(card_loaded&&card_asset_key==id){card_retire=0;return JS_NewString(ctx,card_source.c_str());}
+    auto found=assets.find(id);
+    if(found==assets.end()||found->second.image.argb.empty())return JS_NULL;
+    auto blurred=trofy_card_blur(found->second.image.argb.data(),found->second.image.width,found->second.image.height);
+    if(blurred.empty())return JS_NULL;
+    unload_card_backdrop();
+    std::string next="trofy-card-backdrop-"+std::to_string(++card_gen);
+    if(!er_image_load_argb(next.c_str(),blurred.data(),200,112,true))return JS_NULL;
+    card_pixels=std::move(blurred);card_source=std::move(next);card_asset_key=std::move(id);card_loaded=true;card_retire=0;
+    return JS_NewString(ctx,card_source.c_str());
+}
 JSValue prefetch(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv){
     if(argc!=2||!same_profile())return JS_UNDEFINED;
     auto kind=js_string(ctx,argv[0]),key=js_string(ctx,argv[1]);
@@ -295,7 +317,7 @@ void* work(void*){
 void trofy_set_artwork_profile(unsigned user){profile=user;configured=true;}
 void trofy_artwork_tick(){
     frame++;
-    if(card_loaded&&card_retire&&frame>=card_retire){er_image_unload("trofy-card-backdrop");card_pixels.clear();card_pixels.shrink_to_fit();card_loaded=false;card_retire=0;}
+    if(card_loaded&&card_retire&&frame>=card_retire)unload_card_backdrop();
     if(!configured)return;
     // Poll the user service only while servicing foreground work.
     bool needed=started||page_pending;
@@ -391,7 +413,7 @@ void trofy_artwork_tick(){
     if(rc){if(page_running){page_reply="{}";page_ready=true;page_running=false;}for(const auto& request:requests){auto& asset=assets[request.kind+":"+request.key];asset.loading=false;asset.pending=false;asset.warming=false;asset.error="ART:THREAD";}requests.clear();}
 }
 void trofy_stop_artwork(){canceled=true;if(started){pthread_join(worker,nullptr);started=false;}replies.clear();requests.clear();page_pending=page_running=page_ready=false;page_reply.clear();}
-void trofy_release_artwork(){if(card_loaded)er_image_unload("trofy-card-backdrop");card_pixels.clear();card_loaded=false;card_retire=0;for(auto& entry:assets)if(!entry.second.source.empty())er_image_unload(entry.second.source.c_str());assets.clear();leases.clear();failure_history.clear();peak_pixels=0;}
+void trofy_release_artwork(){unload_card_backdrop();for(auto& entry:assets)if(!entry.second.source.empty())er_image_unload(entry.second.source.c_str());assets.clear();leases.clear();failure_history.clear();peak_pixels=0;}
 bool trofy_cover_color(const char* title,unsigned& rgb){
     auto found=assets.find(std::string("cover:")+title);if(found==assets.end()||found->second.image.argb.empty())return false;
     // Bounded sampling of an already decoded image, no second decoder or file read.
@@ -413,6 +435,7 @@ void trofy_install_artwork_api(JSContext* ctx,JSValueConst global){
     cache_budget=trofy_image_budget_for_heap(capacity);
     auto api=JS_NewObject(ctx);
     JS_SetPropertyStr(ctx,api,"blurBackdrop",JS_NewCFunction(ctx,blur_backdrop,"blurBackdrop",0));
+    JS_SetPropertyStr(ctx,api,"blurAsset",JS_NewCFunction(ctx,blur_asset,"blurAsset",2));
     JS_SetPropertyStr(ctx,api,"clearBackdrop",JS_NewCFunction(ctx,clear_backdrop,"clearBackdrop",0));
     JS_SetPropertyStr(ctx,api,"retain",JS_NewCFunction(ctx,retain,"retain",2));
     JS_SetPropertyStr(ctx,api,"peek",JS_NewCFunction(ctx,peek,"peek",2));

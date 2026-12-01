@@ -92,7 +92,11 @@ std::string read_through_loader(unsigned profile,std::atomic<bool>& cancel,int b
     request.reserved=language_tag(reader_language_id.load());
     PageWireRequest query{};
     const bool preferences=page.kind=="preferences";
-    if(preferences){
+    const bool web=page.kind=="web"||page.kind=="web-entropy";
+    if(web){
+        if(!page.game.empty()||!page.cursor.empty())return failure("WEB:INVALID");
+        std::memcpy(request.magic,page.kind=="web"?"TFW1":"TFW2",4);request.amount=1;
+    }else if(preferences){
         if(!page.game.empty()||page.cursor.empty()||page.cursor.size()>4096)return failure("STORE:INVALID_REQUEST");
         std::memcpy(request.magic,"TFS4",4);request.amount=page.cursor.size();
     }else if(!page.game.empty()){
@@ -106,7 +110,7 @@ std::string read_through_loader(unsigned profile,std::atomic<bool>& cancel,int b
     if(!transfer(&request,sizeof request,true)||(preferences&&!transfer(const_cast<char*>(page.cursor.data()),page.cursor.size(),true))||(!page.game.empty()&&!transfer(&query,sizeof query,true)))return failure("LOADER:SEND_REQUEST");
     ReaderFrame response{};
     if(!receive(&response,sizeof response))return failure("LOADER:REPLY");
-    if(!reader_frame(response,"TFR2",profile,nonce,reader_max_bytes))return failure("LOADER:INVALID_FRAME");
+    if(!reader_frame(response,"TFR2",profile,nonce,web?128:reader_max_bytes))return failure("LOADER:INVALID_FRAME");
     std::string result(response.amount,'\0');
     timeout=100000;
     if(sceNetSetsockopt(net.socket,0xffff,0x1106,&timeout,sizeof timeout)<0)return failure("LOADER:TIMEOUT_OPTION");

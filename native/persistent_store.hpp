@@ -15,6 +15,10 @@ std::string public_catalog(const std::string&);
 std::string update_catalog(unsigned profile,const std::string& fresh);
 std::string cached_preferences(unsigned profile);
 bool save_preferences(unsigned profile,const std::string& value);
+#ifdef TROFY_WEB_HELPER
+int web_profile_lease(unsigned profile);
+std::string cached_catalog_revision(unsigned profile);
+#endif
 bool cached_artwork(unsigned profile,const std::string& kind,const std::string& title,OriginalImage& image,std::size_t budget);
 bool save_artwork(unsigned profile,const std::string& kind,const std::string& title,const OriginalImage& image);
 }

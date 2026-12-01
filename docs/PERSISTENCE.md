@@ -3,10 +3,10 @@
 ## Escopo e proteção
 
 Única raiz: `/data/trofy/`, com marcador `owner`. Subpastas de perfil usam oito
-dígitos hexadecimais e guardam `index.json`, `preferences.json` e duas artes por
-jogo, `cover-PPSAxxxxx.argb` e `background-PPSAxxxxx.argb` (também para CUSA).
-As artes consultadas são salvas em pixels ARGB originais. Temporários ficam no
-mesmo diretório. Fotos, vídeos e cache de shaders ficam fora desse armazenamento.
+dígitos hexadecimais; contêm `index.json`, `preferences.json` e capas
+`cover-PPSAxxxxx.argb` / CUSA. Temporários ficam no mesmo diretório. Sem logs
+próprios, fotos, vídeos ou cache de shaders em disco. Capas são salvas quando
+consultadas, em pixels ARGB originais, sem redução ou compressão adicional.
 
 Não adota pasta preexistente sem o marcador esperado. Usa descritores de
 diretório, nomes fixos e `O_NOFOLLOW`; recusa links e arquivos especiais.
@@ -30,9 +30,8 @@ Revisão de inode/tamanho/data permite reutilizar atividade inalterada. Quando
 muda, compara chaves das sessões e soma somente o acréscimo de duração.
 Reconfere metadados e estados; reutiliza descrições de troféus inalteradas.
 Detalhes novos ficam sob demanda, começando por um jogo na abertura.
-Capas e fundos conferem a revisão dos metadados. Um jogo desinstalado pode
-recuperar as duas artes já salvas. O Modo Foto usa a capa quando o fundo está
-indisponível. Uma leitura parcial não confirma exclusão de jogos.
+Capas conferem a revisão dos metadados; histórico sem instalação pode usar a
+última capa conhecida. Uma leitura parcial não confirma exclusão de jogos.
 Contadores novos conhecidos substituem antigos mesmo com descrições adiadas.
 Dados nunca coletados que já desapareceram não são recuperados por criar cache.
 
@@ -40,7 +39,7 @@ Dados nunca coletados que já desapareceram não são recuperados por criar cach
 
 - 256 MiB por perfil, incluindo espaço do temporário durante a substituição.
   Sem expulsão automática em disco nesta implementação; no limite, recusa novas
-  gravações e preserva os arquivos anteriores. Capas e fundos compartilham até 248 MiB para
+  gravações e preserva os arquivos anteriores. Capas usam até 248 MiB para
   reservar espaço ao índice e preferências.
 - Índice até 4 MiB, 1024 jogos, 4096 troféus e 4096 chaves de sessões;
   preferências até 4096 bytes. Limites mantêm diagnóstico de leitura parcial.
@@ -54,7 +53,7 @@ Dados nunca coletados que já desapareceram não são recuperados por criar cach
   com prazo de três segundos cada, antes de encerrar os recursos do app.
 
 Testes locais: limites, links/hardlinks, marcador inválido, perfil divergente,
-fontes com hashes intactos, capa e fundo após desinstalação simulada e hidratação
+fontes com hashes intactos, capa original após desinstalação simulada e hidratação
 das preferências no QuickJS. Não equivalem a teste físico no PS5.
 
 O usuário controla a remoção desta única pasta própria ao desinstalar.

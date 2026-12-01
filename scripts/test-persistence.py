@@ -3,7 +3,7 @@ import subprocess,tempfile
 r=Path(__file__).resolve().parents[1];out=r/'output/reader-tests';out.mkdir(exist_ok=True)
 subprocess.run(['/usr/lib/llvm-18/bin/clang','-O2','-Wall','-Wextra','-Werror',str(r/'native/store_syscalls.c'),str(r/'tests/store_syscalls.c'),'-o',str(out/'store-syscalls-host')],check=True)
 subprocess.run([str(out/'store-syscalls-host')],check=True)
-subprocess.run(['/usr/lib/llvm-18/bin/clang++','-std=c++20','-O2','-Wall','-Wextra','-Werror','-DTROFY_STORE_TEST=1','-I',str(r/'vendor/trofy-reader'),str(r/'native/persistent_store.cpp'),str(r/'tests/persistent_store.cpp'),'-pthread','-o',str(out/'store-host')],check=True)
+subprocess.run(['/usr/lib/llvm-18/bin/clang++','-std=c++20','-O2','-Wall','-Wextra','-Werror','-DTROFY_STORE_TEST=1','-DTROFY_WEB_HELPER=1','-I',str(r/'vendor/trofy-reader'),str(r/'native/persistent_store.cpp'),str(r/'tests/persistent_store.cpp'),'-pthread','-o',str(out/'store-host')],check=True)
 with tempfile.TemporaryDirectory(prefix='trofy-own-store-') as folder:subprocess.run([str(out/'store-host'),folder],check=True)
 native=out/'store-session.o'
 subprocess.run(['/usr/lib/llvm-18/bin/clang++','-std=c++20','-O2','-Wall','-Wextra','-Werror','-DPROSPERO=1','-DTROFY_STORE_SESSION_ONLY=1','-I',str(r/'vendor/trofy-reader'),'-c',str(r/'native/persistent_store.cpp'),'-o',str(native)],check=True)

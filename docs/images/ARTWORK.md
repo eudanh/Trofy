@@ -1,7 +1,9 @@
 # Artes da prévia
 
 Estas imagens foram geradas para apresentar jogos fictícios no README. Não são
-capas, capturas ou anúncios de jogos reais. A imagem home-preview.png usa a interface do Trofy no PS5 como referência, com jogos, artes e dados ilustrativos. O logo é o logo aprovado do próprio Trofy.
+capas, capturas ou anúncios de jogos reais. O screenshot home-preview.png usa a
+interface real do Trofy no navegador, com os dados ilustrativos definidos em
+web/lab/readme-preview.ts. O logo é o logo aprovado do próprio Trofy.
 
 Ferramenta: geração de imagens integrada, em 31/10/2026. Artes e prévia são
 distribuídas junto do projeto sob GPL-3.0-or-later. Não são dados de console.

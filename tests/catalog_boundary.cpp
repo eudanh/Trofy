@@ -28,5 +28,13 @@ int main(int argc,char**) {
  assert(retained["games"][0]["minutes"]==60&&retained["partial"]==true);
  auto later=J::parse(trofy::update_catalog(1,snapshot({{"id","PPSA00001"},{"timeKnown",false}}).dump()));
  assert(later["games"][0]["minutes"]==60);
+ J with_trophies={{"cacheProfile",1u},
+                  {"games",J::array({{{"id","PPSA00001"},{"minutes",60},{"timeKnown",true},{"earned",1},{"total",1},{"trophiesKnown",true},{"detailLoaded",true}}})},
+                  {"trophies",J::array({{{"id","PPSA00001-0000"},{"gameId","PPSA00001"},{"title","First"},{"tier","bronze"},{"earned",true},{"stateKnown",true}}})},
+                  {"mode","live"}};
+ J deferred={{"games",J::array({{{"id","PPSA00001"},{"minutes",60},{"timeKnown",true},{"earned",1},{"total",1},{"trophiesKnown",true},{"detailLoaded",false}}})},
+             {"trophies",J::array()},{"mode","live"}};
+ auto merged=trofy::merge_catalog(with_trophies,deferred,1);
+ assert(merged["trophies"].size()==1&&merged["trophies"][0]["id"]=="PPSA00001-0000");
  std::cout<<"PASS: incomplete and mistyped snapshots cannot poison the history cache\n";
 }

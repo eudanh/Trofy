@@ -1,0 +1,838 @@
+// GPL-3.0-or-later. HTTP listener confined to read-only, profile-scoped Trofy data.
+#include "web_service.hpp"
+#include "persistent_store.hpp"
+#include "jxr_image.hpp"
+#include "json.hpp"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string_view>
+#include <utility>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+extern "C" {
+int sceUserServiceGetForegroundUser(int*);
+#include "sha256.h"
+}
+
+namespace trofy {
+namespace {
+using Json=nlohmann::json;
+using Clock=std::chrono::steady_clock;
+using namespace std::chrono_literals;
+constexpr auto session_age=2h;
+constexpr std::size_t transfer_chunk=32768;
+constexpr char internal_status[]="TROFY-WEB-BETA/10";
+std::mutex web_jxr;
+struct FD {
+    int n=-1;
+    ~FD(){if(n>=0)close(n);}
+    FD(int value):n(value){}
+    FD(const FD&)=delete;
+    FD& operator=(const FD&)=delete;
+};
+std::string field(const Json& j,const char* key,std::size_t max=250) {
+    if(!j.is_object())return {};
+    auto i=j.find(key);if(i==j.end()||!i->is_string())return {};
+    const auto& s=i->get_ref<const std::string&>();
+    return s.size()<=max?s:std::string{};
+}
+bool flag(const Json& j,const char* key,bool fallback=false) {
+    if(!j.is_object())return fallback;
+    auto i=j.find(key);return i!=j.end()&&i->is_boolean()?i->get<bool>():fallback;
+}
+double number(const Json& j,const char* key,double max,double fallback=0) {
+    if(!j.is_object())return fallback;
+    auto i=j.find(key);if(i==j.end()||!i->is_number())return fallback;
+    double value=i->get<double>();return value>=0&&value<=max?value:fallback;
+}
+bool numeric(std::string_view s,std::uint64_t& out) {
+    if(s.empty()||s.size()>16)return false;
+    auto result=std::from_chars(s.data(),s.data()+s.size(),out);
+    return result.ec==std::errc{}&&result.ptr==s.data()+s.size();
+}
+bool hex(std::string_view s,std::size_t length) {
+    return s.size()==length&&s.find_first_not_of("0123456789abcdef")==s.npos;
+}
+std::string hex_bytes(const unsigned char* bytes,std::size_t size) {
+    constexpr char alphabet[]="0123456789abcdef";
+    std::string out(size*2,'0');
+    for(std::size_t i=0;i<size;i++){out[2*i]=alphabet[bytes[i]>>4];out[2*i+1]=alphabet[bytes[i]&15];}
+    return out;
+}
+std::string media_id(const std::string& key) {
+    SHA256_CTX hash;unsigned char result[32];sha256_init(&hash);
+    sha256_update(&hash,reinterpret_cast<const BYTE*>(key.data()),key.size());
+    sha256_final(&hash,result);return hex_bytes(result,16);
+}
+bool equal_secret(std::string_view a,std::string_view b) {
+    if(a.empty()||a.size()!=b.size())return false;
+    unsigned diff=0;for(std::size_t i=0;i<a.size();i++)diff|=a[i]^b[i];
+    return diff==0;
+}
+bool active_profile(unsigned profile) {
+    int current=-1;return !sceUserServiceGetForegroundUser(&current)&&current!=-1&&static_cast<unsigned>(current)==profile;
+}
+enum class Availability {ready,unavailable,disabled,other_profile};
+Availability profile_availability(unsigned profile){int current=-1;if(sceUserServiceGetForegroundUser(&current)||current<0)return Availability::unavailable;return static_cast<unsigned>(current)==profile?Availability::ready:Availability::other_profile;}
+struct Config {
+    Availability availability=Availability::unavailable;
+    std::string pin,ticket;
+    std::uint64_t expires=0;
+    std::set<std::string> hidden;
+};
+Config config(unsigned profile) {
+    Config result;
+    result.availability=profile_availability(profile);
+    if(result.availability!=Availability::ready)return result;
+    result.availability=Availability::unavailable;
+    auto prefs=Json::parse(cached_preferences(profile),nullptr,false);
+    if(!prefs.is_object())return result;
+    const auto web_settings=prefs.find("web");
+    if(web_settings==prefs.end()||!web_settings->is_object())return result;
+    const auto& web=*web_settings;
+    const auto enabled=web.find("enabled");
+    if(enabled==web.end()||!enabled->is_boolean())return result;
+    if(!enabled->get<bool>()){result.availability=Availability::disabled;return result;}
+    result.pin=field(web,"pin",6);
+    if(result.pin.size()!=6||result.pin.find_first_not_of("0123456789")!=std::string::npos)return {};
+    result.ticket=field(web,"ticket",32);
+    if(!hex(result.ticket,32))result.ticket.clear();
+    result.expires=static_cast<std::uint64_t>(number(web,"expires",32503680000000.0));
+    if(prefs.contains("hiddenGames")&&prefs["hiddenGames"].is_array()){
+        for(const auto& game:prefs["hiddenGames"])if(game.is_string()&&game.get_ref<const std::string&>().size()==9)result.hidden.insert(game.get<std::string>());
+    }
+    result.availability=Availability::ready;
+    return result;
+}
+struct SessionState {
+    Config current;
+    bool available=false;
+    std::string consumed_ticket;
+    std::map<std::string,Clock::time_point> sessions;
+    struct Download {std::string media;Clock::time_point expires;};
+    std::map<std::string,Download> downloads;
+    Clock::time_point limit_until{};
+    unsigned failures=0;
+    bool refresh(unsigned profile) {
+        auto next=config(profile);
+        available=next.availability==Availability::ready;
+        if(next.availability==Availability::unavailable)return !current.pin.empty();
+        if(next.pin!=current.pin){sessions.clear();downloads.clear();consumed_ticket=next.ticket;failures=0;}
+        current=std::move(next);return !current.pin.empty();
+    }
+    std::string cookie_token(const std::string& header) const {
+        std::string_view cookies=header;
+        while(!cookies.empty()){
+            auto semicolon=cookies.find(';');auto item=cookies.substr(0,semicolon);
+            while(item.starts_with(' '))item.remove_prefix(1);
+            if(item.starts_with("trofy_web=")){
+                item.remove_prefix(10);return hex(item,64)?std::string(item):std::string{};
+            }
+            if(semicolon==cookies.npos)break;
+            cookies.remove_prefix(semicolon+1);
+        }
+        return {};
+    }
+    bool valid_cookie(const std::string& header) const {
+        auto found=sessions.find(cookie_token(header));
+        return found!=sessions.end()&&Clock::now()<found->second;
+    }
+    std::string renew_cookie(const std::string& header){
+        if(!valid_cookie(header))return {};
+        const auto cookie=cookie_token(header);sessions[cookie]=Clock::now()+session_age;
+        return "Set-Cookie: trofy_web="+cookie+"; HttpOnly; SameSite=Lax; Path=/api; Max-Age=7200\r\n";
+    }
+    std::string authorize_download(const std::string& media){
+        const auto now=Clock::now();
+        for(auto i=downloads.begin();i!=downloads.end();)
+            if(i->second.expires<=now)i=downloads.erase(i);else ++i;
+        if(downloads.size()>=16)return {};
+        unsigned char random[16];arc4random_buf(random,sizeof random);
+        auto token=hex_bytes(random,sizeof random);
+        if(!downloads.emplace(token,Download{media,now+2min}).second)return {};
+        return token;
+    }
+    bool valid_download(const std::string& token,const std::string& media)const {
+        if(!hex(token,32))return false;
+        auto i=downloads.find(token);
+        return i!=downloads.end()&&i->second.media==media&&Clock::now()<i->second.expires;
+    }
+};
+bool private_ipv4(std::uint32_t address){
+    auto ip=ntohl(address);
+    return (ip>>24)==10||(ip>>20)==0xac1||(ip>>16)==0xc0a8||(ip>>16)==0xa9fe;
+}
+struct LanAddress {
+    std::string ip;
+    std::uint32_t address=0,mask=0;
+};
+LanAddress local_address() {
+    ifaddrs* list=nullptr;if(getifaddrs(&list)!=0)return {};
+    LanAddress result;
+    for(auto* item=list;item;item=item->ifa_next){
+        if(!item->ifa_addr||item->ifa_addr->sa_family!=AF_INET||!(item->ifa_flags&IFF_UP)||(item->ifa_flags&IFF_LOOPBACK))continue;
+        auto addr=reinterpret_cast<const sockaddr_in*>(item->ifa_addr)->sin_addr;
+        if(!private_ipv4(addr.s_addr))continue;
+        char ip[INET_ADDRSTRLEN]{};
+        if(inet_ntop(AF_INET,&addr,ip,sizeof ip)){
+            const auto mask=item->ifa_netmask&&item->ifa_netmask->sa_family==AF_INET
+                ?reinterpret_cast<const sockaddr_in*>(item->ifa_netmask)->sin_addr.s_addr:htonl(0xffffff00);
+            if(!mask)continue;
+            result={ip,addr.s_addr,mask};
+            if(!result.ip.starts_with("169.254."))break;
+        }
+    }
+    freeifaddrs(list);return result;
+}
+bool transmit(int socket,const void* source,std::size_t size,Clock::time_point until) {
+    auto bytes=static_cast<const unsigned char*>(source);
+    while(size&&Clock::now()<until){
+        pollfd wait{socket,POLLOUT,0};
+        if(poll(&wait,1,200)<=0)continue;
+        auto count=send(socket,bytes,std::min(size,transfer_chunk),MSG_DONTWAIT);
+        if(count<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
+        if(count<=0)return false;
+        bytes+=count;size-=static_cast<std::size_t>(count);
+    }
+    return size==0;
+}
+struct Request {
+    std::string method,path,body;
+    std::map<std::string,std::string> headers;
+    std::string header(const char* key)const {auto i=headers.find(key);return i==headers.end()?std::string{}:i->second;}
+};
+bool read_request(int socket,Request& out) {
+    const auto start=Clock::now();
+    auto until=start+2s;
+    std::string text;std::size_t body_start=0;std::uint64_t length=0;
+    while(Clock::now()<until&&( !text.empty() || Clock::now()<start+500ms )){
+        char buffer[2048];pollfd wait{socket,POLLIN,0};
+        if(poll(&wait,1,100)<=0)continue;
+        auto count=recv(socket,buffer,sizeof buffer,MSG_DONTWAIT);
+        if(count<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK))continue;
+        if(count<=0||text.size()+static_cast<std::size_t>(count)>8320)return false;
+        text.append(buffer,static_cast<std::size_t>(count));
+        if(!body_start){
+            auto end=text.find("\r\n\r\n");if(end==text.npos)continue;
+            body_start=end+4;
+            auto line=text.find("\r\n"),first=text.find(' '),second=text.find(' ',first+1);
+            if(first>=line||second>=line||text.substr(second+1,line-second-1)!="HTTP/1.1")return false;
+            out.method=text.substr(0,first);out.path=text.substr(first+1,second-first-1);
+            if(out.path.empty()||out.path[0]!='/'||out.path.size()>240)return false;
+            for(auto pos=line+2;pos<end;){
+                auto next=text.find("\r\n",pos),colon=text.find(':',pos);
+                if(colon>=next||next>end||colon==pos||out.headers.size()>=40)return false;
+                auto name=text.substr(pos,colon-pos);
+                for(char& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                auto value=text.substr(colon+1,next-colon-1);
+                auto first_value=value.find_first_not_of(" \t");
+                if(first_value!=value.npos)value.erase(0,first_value);else value.clear();
+                out.headers.try_emplace(std::move(name),std::move(value));
+                pos=next+2;
+            }
+            if(out.headers.contains("transfer-encoding"))return false;
+            if(out.headers.contains("content-length")&&(!numeric(out.header("content-length"),length)||length>128))return false;
+        }
+        if(text.size()>=body_start+length){out.body=text.substr(body_start,static_cast<std::size_t>(length));return true;}
+    }
+    return false;
+}
+bool response_head(int fd,const char* status,const char* type,std::uint64_t length,const std::string& extra={},const char* caching="no-store") {
+    const std::string header=std::string("HTTP/1.1 ")+status+"\r\nContent-Type: "+type+"\r\nContent-Length: "+std::to_string(length)+
+        "\r\nConnection: close\r\nCache-Control: "+caching+"\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
+        "Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n"+extra+"\r\n";
+    return transmit(fd,header.data(),header.size(),Clock::now()+2s);
+}
+void reply(int fd,const char* status,const std::string& body={},const char* type="text/plain",const std::string& extra={}) {
+    if(response_head(fd,status,type,body.size(),extra)&&!body.empty())transmit(fd,body.data(),body.size(),Clock::now()+3s);
+}
+void pair(int fd,const Request& req,SessionState& state,const std::string& origin) {
+    if(req.header("origin")!=origin||req.header("content-type")!="application/json"){reply(fd,"403 Forbidden");return;}
+    const auto now=Clock::now();
+    if(now>=state.limit_until){state.limit_until=now+60s;state.failures=0;}
+    if(state.failures>=5){reply(fd,"429 Too Many Requests",{},"text/plain","Retry-After: 60\r\n");return;}
+    auto input=Json::parse(req.body,nullptr,false);
+    auto pin=field(input,"pin",6),ticket=field(input,"ticket",32);
+    bool valid=equal_secret(pin,state.current.pin);
+    const auto wall=static_cast<std::uint64_t>(std::time(nullptr))*1000;
+    if(!valid&&hex(ticket,32)&&equal_secret(ticket,state.current.ticket)&&ticket!=state.consumed_ticket
+       &&state.current.expires>wall&&state.current.expires-wall<=95000){
+        state.consumed_ticket=ticket;valid=true;
+    }
+    if(!valid){++state.failures;reply(fd,"401 Unauthorized");return;}
+    for(auto i=state.sessions.begin();i!=state.sessions.end();){
+        if(i->second<=now)i=state.sessions.erase(i);else ++i;
+    }
+    if(state.sessions.size()>=16)state.sessions.erase(state.sessions.begin());
+    unsigned char random[32];arc4random_buf(random,sizeof random);
+    auto cookie=hex_bytes(random,sizeof random);
+    state.sessions.emplace(cookie,now+session_age);
+    reply(fd,"204 No Content",{},"text/plain","Set-Cookie: trofy_web="+cookie+"; HttpOnly; SameSite=Lax; Path=/api; Max-Age=7200\r\n");
+}
+bool game_id(const std::string& id){
+    return id.size()==9&&(id.starts_with("PPSA")||id.starts_with("CUSA"))&&id.find_first_not_of("0123456789",4)==id.npos;
+}
+const char* mime(const std::string& extension) {
+    if(extension=="png")return "image/png";
+    if(extension=="jpg"||extension=="jpeg")return "image/jpeg";
+    if(extension=="jxr")return "image/vnd.ms-photo";
+    if(extension=="mp4")return "video/mp4";
+    if(extension=="webm")return "video/webm";
+    return "application/octet-stream";
+}
+std::string extension(const std::string& name){auto dot=name.rfind('.');return dot==name.npos?std::string{}:name.substr(dot+1);}
+struct Catalog {
+    Json view={{"games",Json::array()},{"trophies",Json::array()},{"captures",Json::array()}};
+    std::set<std::string> games;
+    std::map<std::string,std::string> media;
+    std::map<std::string,std::string> bindings;
+    std::set<std::string> trophy_ids;
+    bool ready=false;
+};
+Json browser_capture(Catalog& catalog,const Json& capture,std::map<std::string,std::string>& media) {
+    auto game=field(capture,"gameId",9),key=field(capture,"id",150);
+    const bool video=key.starts_with("video/");
+    if(!catalog.games.contains(game)||(!video&&!key.starts_with("photo/")))return nullptr;
+    auto suffix=extension(key),id=media_id(key);
+    if(std::string_view(mime(suffix))=="application/octet-stream")return nullptr;
+    media.emplace(id,key);
+    auto item=Json{{"id",id},{"gameId",game},{"kind",video?"video":"photo"},{"title",field(capture,"title")},
+        {"date",field(capture,"date",80)},{"preview","/api/preview/"+id},{"source","/api/media/"+id},
+        {"downloadSource","/api/download/"+id},{"fileName","trofy-"+id+"."+suffix},
+        {"trophyIds",Json::array()}};
+    if(capture.contains("trophyIds")&&capture["trophyIds"].is_array()){
+        for(const auto& link:capture["trophyIds"])if(link.is_string()&&catalog.trophy_ids.contains(link.get<std::string>()))item["trophyIds"].push_back(link);
+    }
+    auto ms=static_cast<unsigned>(number(capture,"durationMs",3600000));
+    if(video&&ms){char duration[14];std::snprintf(duration,sizeof duration,"%u:%02u",ms/60000,(ms/1000)%60);item["duration"]=duration;}
+    return item;
+}
+Catalog make_catalog(const Roots& roots,unsigned profile,const Config& settings) {
+    Catalog out;auto cached=Json::parse(cached_catalog(profile),nullptr,false);
+    if(!cached.is_object()||!cached.contains("games")||!cached["games"].is_array())return out;
+    out.ready=true;
+    for(const auto& g:cached["games"]){
+        auto id=field(g,"id",9);if(!game_id(id)||settings.hidden.contains(id))continue;
+        out.games.insert(id);
+        out.bindings.emplace(id,field(g,"trophyBinding",12));
+        out.view["games"].push_back({{"id",id},{"title",field(g,"title").empty()?id:field(g,"title")},
+            {"genre",field(g,"genre")},{"description",field(g,"description",1200)},
+            {"art","/api/cover/"+id},{"hours",number(g,"minutes",1e8)/60},
+            {"timeKnown",flag(g,"timeKnown")},{"earned",number(g,"earned",100000)},
+            {"total",number(g,"total",100000)},{"trophiesKnown",flag(g,"trophiesKnown")},
+            {"platform",id.starts_with("PPSA")?"PS5":"PS4"},{"lastPlayed",field(g,"lastPlayed",40)}});
+    }
+    for(const auto& t:cached["trophies"]){
+        auto title=field(t,"gameId",9),id=field(t,"id",32),tier=field(t,"tier",10);
+        if(!out.games.contains(title)||id.size()!=14||!id.starts_with(title+"-")
+           ||id.find_first_not_of("0123456789",10)!=id.npos
+           ||(tier!="bronze"&&tier!="silver"&&tier!="gold"&&tier!="platinum"))continue;
+        const bool known=flag(t,"stateKnown",true),earned=flag(t,"earned");
+        out.trophy_ids.insert(id);
+        auto item=Json{{"id",id},{"gameId",title},{"tier",tier},{"title",field(t,"title")},
+            {"description",field(t,"description",1000)},{"earned",earned},{"stateKnown",known}};
+        if(known&&earned)item["icon"]="/api/trophy/"+id;
+        out.view["trophies"].push_back(std::move(item));
+    }
+    for(auto& game:out.view["games"]){
+        auto id=field(game,"id",9);
+        game["platinum"]=std::any_of(out.view["trophies"].begin(),out.view["trophies"].end(),[&](const Json& t){
+            return field(t,"gameId",9)==id&&field(t,"tier",10)=="platinum"&&flag(t,"stateKnown")&&flag(t,"earned");});
+    }
+    for(const auto& capture:cached["memories"])
+        if(auto item=browser_capture(out,capture,out.media);!item.is_null())out.view["captures"].push_back(std::move(item));
+    if(out.view["captures"].empty()&&!roots.media.empty()){
+        const auto deadline=Clock::now()+1200ms;
+        std::size_t checked=0;
+        for(const auto& game:out.view["games"]){
+            if(checked>=8||out.view["captures"].size()>=36||Clock::now()>=deadline)break;
+            auto id=field(game,"id",9);if(id.empty())continue;
+            ++checked;
+            auto trophies=Json::array();
+            for(const auto& trophy:out.view["trophies"])if(field(trophy,"gameId",9)==id)
+                trophies.push_back(Json{{"id",field(trophy,"id",32)}});
+            auto page=Json::parse(web_capture_page(roots,profile,id,"",out.bindings.at(id),trophies.dump()),nullptr,false);
+            if(!page.is_object()||!page.contains("memories")||!page["memories"].is_array())continue;
+            for(const auto& capture:page["memories"]){
+                if(auto item=browser_capture(out,capture,out.media);!item.is_null())out.view["captures"].push_back(std::move(item));
+            }
+        }
+        std::sort(out.view["captures"].begin(),out.view["captures"].end(),[](const Json& a,const Json& b){
+            return field(a,"date",80)>field(b,"date",80);
+        });
+        if(out.view["captures"].size()>36)out.view["captures"].erase(out.view["captures"].begin()+36,out.view["captures"].end());
+    }
+    return out;
+}
+struct CatalogCache {
+    Catalog value;
+    std::string revision,body,etag;
+    std::set<std::string> hidden;
+    Clock::time_point due{};
+    bool ready=false;
+    bool refresh(const Roots& roots,unsigned profile,const Config& settings){
+        const auto now=Clock::now();
+        if(ready&&now<due&&settings.hidden==hidden)return true;
+        due=now+1s;
+        const auto next=cached_catalog_revision(profile);
+        if(next.empty())return false;
+        if(ready&&next==revision&&settings.hidden==hidden)return true;
+        auto fresh=make_catalog(roots,profile,settings);if(!fresh.ready)return false;
+        value=std::move(fresh);revision=next;hidden=settings.hidden;
+        body=value.view.dump(-1,' ',false,Json::error_handler_t::replace);
+        etag="\""+media_id(body)+"\"";ready=true;return true;
+    }
+};
+
+std::vector<unsigned char> bmp(const OriginalImage& image,unsigned max_side) {
+    if(!image.width||!image.height||image.argb.size()!=static_cast<std::size_t>(image.width)*image.height)return {};
+    unsigned side=std::max(image.width,image.height),w=image.width,h=image.height;
+    if(side>max_side){w=std::max(1u,w*max_side/side);h=std::max(1u,h*max_side/side);}
+    const auto row=(w*3+3)&~3u;
+    std::vector<unsigned char> result(54+row*h,0);
+    auto write=[&](unsigned offset,unsigned value){for(unsigned i=0;i<4;i++)result[offset+i]=static_cast<unsigned char>(value>>(8*i));};
+    result[0]='B';result[1]='M';write(2,result.size());write(10,54);write(14,40);write(18,w);write(22,h);result[26]=1;result[28]=24;
+    for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+        auto pixel=image.argb[(h-1-y)*image.height/h*image.width+x*image.width/w];
+        auto to=54+y*row+x*3;
+        result[to]=pixel;result[to+1]=pixel>>8;result[to+2]=pixel>>16;
+    }
+    return result;
+}
+struct EncodedImage {
+    std::string type,etag;
+    std::vector<unsigned char> bytes;
+    Clock::time_point used{},expires{};
+};
+struct ImageCache {
+    std::mutex mutex;
+    std::map<std::string,EncodedImage> entries;
+    std::size_t total=0;
+    bool get(const std::string& key,EncodedImage& out){
+        std::lock_guard lock(mutex);auto i=entries.find(key);
+        if(i==entries.end())return false;
+        if(Clock::now()>=i->second.expires){total-=i->second.bytes.size();entries.erase(i);return false;}
+        i->second.used=Clock::now();out=i->second;return true;
+    }
+    void put(const std::string& key,EncodedImage value){
+        if(value.bytes.size()>2*1024*1024)return;
+        std::lock_guard lock(mutex);
+        if(auto old=entries.find(key);old!=entries.end()){total-=old->second.bytes.size();entries.erase(old);}
+        while(!entries.empty()&&(total+value.bytes.size()>16*1024*1024||entries.size()>=128)){
+            auto oldest=std::min_element(entries.begin(),entries.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});
+            total-=oldest->second.bytes.size();entries.erase(oldest);
+        }
+        value.used=Clock::now();value.expires=value.used+30s;total+=value.bytes.size();entries.emplace(key,std::move(value));
+    }
+};
+void image_reply(int fd,const Request& req,const Roots& roots,unsigned profile,const ArtRequest& art,
+                 const std::string& pin,const std::string& revision,ImageCache& cache,std::atomic<bool>& cancel) {
+    const auto title=art.kind=="mediaThumb"?art.key.substr(art.key.find('/',art.key.find('/')+1)+1,9):art.key.substr(0,9);
+    const auto permitted=[&]{auto settings=config(profile);return settings.availability==Availability::ready&&settings.pin==pin&&!settings.hidden.contains(title)&&!cancel.load();};
+    if(!permitted()){reply(fd,"503 Service Unavailable");return;}
+    const auto key=std::to_string(profile)+":"+revision+":"+art.kind+":"+art.key;
+    EncodedImage image;
+    if(!cache.get(key,image)){
+        auto source=read_original_source(roots,profile,art,cancel,2000);
+        if(source.bytes.empty()&&art.kind=="cover"){
+            OriginalImage saved;
+            if(cached_artwork(profile,"cover",art.key,saved,original_image_pixels*4))source={"bmp",bmp(saved,512)};
+        }
+        if(source.format=="jxr"||source.bytes.size()>256*1024){
+            OriginalImage pixels;bool decoded=false;
+            if(source.format=="jxr"){
+                std::unique_lock lock(web_jxr,std::defer_lock);const auto until=Clock::now()+4s;
+                while(!lock.try_lock()){
+                    if(cancel.load()||Clock::now()>=until){reply(fd,"503 Service Unavailable");return;}
+                    poll(nullptr,0,40);
+                }
+                decoded=original_jxr(source.bytes,pixels);
+            }else decoded=original_raster(source.bytes,pixels);
+            if(decoded){
+                auto scaled=bmp(pixels,art.kind=="trophy"?128:art.kind=="cover"?512:384);
+                if(!scaled.empty()&&(source.format=="jxr"||scaled.size()<source.bytes.size()))source={"bmp",std::move(scaled)};
+            }
+            // A browser can still display the original PNG/JPEG if scaling fails.
+            // JPEG XR needs a decoded preview, since browsers cannot render it.
+            if(source.format=="jxr")source={};
+        }
+        if(source.bytes.empty()){reply(fd,"404 Not Found");return;}
+        image.type=source.format=="bmp"?"image/bmp":mime(source.format);
+        image.bytes=std::move(source.bytes);
+        const std::string bytes(reinterpret_cast<const char*>(image.bytes.data()),image.bytes.size());
+        image.etag="\""+media_id(key+bytes)+"\"";
+        if(!permitted()){reply(fd,"503 Service Unavailable");return;}
+        cache.put(key,image);
+    }
+    if(!permitted()){reply(fd,"503 Service Unavailable");return;}
+    const auto headers="ETag: "+image.etag+"\r\nVary: Cookie\r\n";
+    if(req.header("if-none-match")==image.etag){response_head(fd,"304 Not Modified",image.type.c_str(),0,headers,"private, max-age=0, must-revalidate");return;}
+    if(response_head(fd,"200 OK",image.type.c_str(),image.bytes.size(),headers,"private, max-age=0, must-revalidate")&&req.method!="HEAD")
+        transmit(fd,image.bytes.data(),image.bytes.size(),Clock::now()+6s);
+}
+struct ImagePool {
+    struct Job {int fd;Request request;const Roots& roots;unsigned profile;ArtRequest art;std::string pin,revision;};
+    pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t wake=PTHREAD_COND_INITIALIZER;
+    std::array<pthread_t,2> workers{};
+    unsigned count=0;
+    std::deque<Job*> queue;
+    std::atomic<bool> stop{false};
+    ImageCache cache;
+    ImagePool(){
+        pthread_attr_t attributes;
+        if(pthread_attr_init(&attributes)!=0)return;
+        if(pthread_attr_setstacksize(&attributes,1024*1024)==0){
+            for(auto& worker:workers){if(pthread_create(&worker,&attributes,run,this)!=0)break;count++;}
+        }
+        pthread_attr_destroy(&attributes);
+    }
+    ~ImagePool(){
+        pthread_mutex_lock(&mutex);stop=true;
+        for(auto* job:queue){close(job->fd);delete job;}queue.clear();pthread_cond_broadcast(&wake);pthread_mutex_unlock(&mutex);
+        for(unsigned i=0;i<count;i++)pthread_join(workers[i],nullptr);
+        pthread_cond_destroy(&wake);pthread_mutex_destroy(&mutex);
+    }
+    static void* run(void* pointer){
+        auto& pool=*static_cast<ImagePool*>(pointer);
+        while(true){
+            pthread_mutex_lock(&pool.mutex);
+            while(pool.queue.empty()&&!pool.stop)pthread_cond_wait(&pool.wake,&pool.mutex);
+            if(pool.stop){pthread_mutex_unlock(&pool.mutex);return nullptr;}
+            auto* job=pool.queue.front();pool.queue.pop_front();pthread_mutex_unlock(&pool.mutex);
+            {FD fd(job->fd);image_reply(fd.n,job->request,job->roots,job->profile,job->art,job->pin,job->revision,pool.cache,pool.stop);}
+            delete job;
+        }
+    }
+    bool start(FD& client,const Request& request,const Roots& roots,unsigned profile,ArtRequest art,const std::string& pin,const std::string& revision){
+        pthread_mutex_lock(&mutex);
+        if(!count||stop||queue.size()>=64){pthread_mutex_unlock(&mutex);return false;}
+        queue.push_back(new Job{std::exchange(client.n,-1),request,roots,profile,std::move(art),pin,revision});
+        pthread_cond_signal(&wake);pthread_mutex_unlock(&mutex);return true;
+    }
+};
+
+bool byte_range(std::string_view range,std::uint64_t size,std::uint64_t& first,std::uint64_t& last) {
+    if(!size)return false;
+    first=0;last=size-1;
+    if(range.empty())return true;
+    if(!range.starts_with("bytes="))return false;
+    range.remove_prefix(6);auto dash=range.find('-');if(dash==range.npos)return false;
+    auto left=range.substr(0,dash),right=range.substr(dash+1);
+    if(left.empty()){
+        std::uint64_t suffix;if(!numeric(right,suffix)||!suffix)return false;
+        first=size-std::min(size,suffix);
+    }else{
+        if(!numeric(left,first)||first>=size)return false;
+        if(!right.empty()){if(!numeric(right,last))return false;last=std::min(last,size-1);}
+    }
+    return first<=last;
+}
+void media_reply(int fd,const Request& req,const Roots& roots,unsigned profile,const std::string& key,const std::string& id,bool download,const std::string& pin,const std::atomic<bool>& stop) {
+    std::uint64_t size=0;FD file(open_web_capture(roots,profile,key,size));
+    if(file.n<0){reply(fd,"404 Not Found");return;}
+    const auto title=key.substr(key.find('/',key.find('/')+1)+1,9);
+    auto check=Clock::time_point{};
+    const auto allowed=[&]{
+        if(stop.load())return false;
+        const auto now=Clock::now();
+        if(now<check)return true;
+        const auto until=now+15s;
+        auto settings=config(profile);
+        while(settings.availability==Availability::unavailable&&!stop.load()&&Clock::now()<until){poll(nullptr,0,40);settings=config(profile);}
+        check=Clock::now()+500ms;
+        return settings.availability==Availability::ready&&settings.pin==pin&&!settings.hidden.contains(title);
+    };
+    if(!allowed()){reply(fd,"503 Service Unavailable");return;}
+    std::uint64_t first,last;auto range=req.header("range");
+    if(!byte_range(range,size,first,last)){reply(fd,"416 Range Not Satisfiable",{},"text/plain","Content-Range: bytes */"+std::to_string(size)+"\r\n");return;}
+    auto suffix=extension(key);std::string headers="Accept-Ranges: bytes\r\n";
+    if(!range.empty())headers+="Content-Range: bytes "+std::to_string(first)+"-"+std::to_string(last)+"/"+std::to_string(size)+"\r\n";
+    if(download)headers+="Content-Disposition: attachment; filename=\"trofy-"+id+"."+suffix+"\"\r\n";
+    if(!response_head(fd,range.empty()?"200 OK":"206 Partial Content",download&&key.starts_with("photo/")?"application/octet-stream":mime(suffix),last-first+1,headers,download?"no-store":"private, max-age=0, must-revalidate")||req.method=="HEAD")return;
+    std::array<unsigned char,transfer_chunk> buffer;
+    auto until=Clock::now()+5min;
+    while(first<=last&&Clock::now()<until&&allowed()){
+        auto now=Clock::now();
+        auto count=pread(file.n,buffer.data(),std::min<std::uint64_t>(buffer.size(),last-first+1),static_cast<off_t>(first));
+        if(count<=0||!transmit(fd,buffer.data(),static_cast<std::size_t>(count),std::min(until,now+20s)))return;
+        first+=static_cast<std::size_t>(count);
+    }
+}
+struct TransferPool {
+    struct Slot {
+        pthread_t thread{};
+        bool joinable=false;
+        std::atomic<bool> busy{false};
+    };
+    struct Job {
+        Slot& slot;
+        const std::atomic<bool>& stop;
+        int fd;
+        Request request;
+        const Roots& roots;
+        unsigned profile;
+        std::string key,id,pin;
+        bool download;
+    };
+    std::array<Slot,9> slots;
+    std::atomic<bool> stop{false};
+    ~TransferPool(){stop=true;for(auto& slot:slots)if(slot.joinable)pthread_join(slot.thread,nullptr);}
+    bool download_busy()const{return slots.back().busy.load();}
+    static void* run(void* value) {
+        auto* job=static_cast<Job*>(value);
+        {FD socket(job->fd);media_reply(socket.n,job->request,job->roots,job->profile,job->key,job->id,job->download,job->pin,job->stop);}
+        auto& slot=job->slot;
+        delete job;
+        slot.busy=false;
+        return nullptr;
+    }
+    bool start(FD& client,const Request& request,const Roots& roots,unsigned profile,const std::string& key,const std::string& id,bool download,const std::string& pin) {
+        for(std::size_t index=0;index<slots.size();++index){
+            if(download!=(index==slots.size()-1))continue;
+            auto& slot=slots[index];
+            if(slot.busy.exchange(true))continue;
+            if(slot.joinable){pthread_join(slot.thread,nullptr);slot.joinable=false;}
+            const int fd=std::exchange(client.n,-1);
+            auto* job=new Job{slot,stop,fd,request,roots,profile,key,id,pin,download};
+            if(pthread_create(&slot.thread,nullptr,run,job)!=0){
+                delete job;client.n=fd;slot.busy=false;return false;
+            }
+            slot.joinable=true;
+            return true;
+        }
+        return false;
+    }
+};
+struct GalleryMedia {
+    std::map<std::string,std::pair<std::string,std::string>> entries;
+    std::deque<std::string> order;
+    void add(const std::string& game,const std::map<std::string,std::string>& page){
+        for(const auto& [id,key]:page)if(entries.emplace(id,std::pair{game,key}).second)order.push_back(id);
+        while(order.size()>2048){entries.erase(order.front());order.pop_front();}
+    }
+};
+void handle(FD& client,const sockaddr_in& peer,const LanAddress& lan,const std::string& authority,unsigned profile,const Roots& roots,SessionState& state,TransferPool& transfers,GalleryMedia& gallery,CatalogCache& cache,ImagePool& images) {
+    const int fd=client.n;
+    Request req;if(!read_request(fd,req)){reply(fd,"400 Bad Request");return;}
+    if(!state.refresh(profile)||!state.available){reply(fd,"503 Service Unavailable");return;}
+    if((peer.sin_addr.s_addr==lan.address||peer.sin_addr.s_addr==htonl(INADDR_LOOPBACK))&&req.path=="/internal/status"&&req.method=="GET"){
+        reply(fd,"200 OK",internal_status);return;
+    }
+    const auto source=peer.sin_addr.s_addr;
+    if((source!=htonl(INADDR_LOOPBACK)&&(!private_ipv4(source)||(source&lan.mask)!=(lan.address&lan.mask)))
+       ||req.header("host")!=authority||req.header("sec-fetch-site")=="cross-site"){reply(fd,"403 Forbidden");return;}
+    if(req.path=="/api/pair"&&req.method=="POST"){pair(fd,req,state,"http://"+authority);return;}
+    constexpr std::string_view download_path="/api/download/", ticket_path="/api/download-ticket/";
+    const bool prepare=req.method=="POST"&&req.path.starts_with(ticket_path);
+    if(prepare&&req.header("origin")!="http://"+authority){reply(fd,"403 Forbidden");return;}
+    if(!prepare&&req.method!="GET"&&req.method!="HEAD"){reply(fd,"405 Method Not Allowed");return;}
+    const bool head=req.method=="HEAD";
+    if(!req.path.starts_with("/api/")){
+        for(std::size_t i=0;i<web_asset_count;i++){
+            const auto& asset=web_assets[i];
+            if(req.path==asset.path){
+                if(response_head(fd,"200 OK",asset.type,asset.size)&&!head)transmit(fd,asset.bytes,asset.size,Clock::now()+4s);
+                return;
+            }
+        }
+        reply(fd,"404 Not Found");return;
+    }
+    const auto ticket_at=req.path.starts_with(download_path)?req.path.find("?ticket="):req.path.npos;
+    const auto query=req.path.find('?');
+    const bool image_retry=(req.path.starts_with("/api/cover/")||req.path.starts_with("/api/preview/")||req.path.starts_with("/api/trophy/"))
+        &&(req.path.ends_with("?image_retry=1")||req.path.ends_with("?image_retry=2"));
+    const auto resource=req.path.substr(0,image_retry?query:ticket_at);
+    const auto slash=resource.rfind('/');
+    const auto path=resource.substr(0,slash),id=resource.substr(slash+1);
+    const bool authorized=ticket_at==req.path.npos?state.valid_cookie(req.header("cookie"))
+        :state.valid_download(req.path.substr(ticket_at+8),id);
+    if(!authorized){reply(fd,"401 Unauthorized");return;}
+    if(!cache.refresh(roots,profile,state.current)){reply(fd,"503 Service Unavailable");return;}
+    auto& catalog=cache.value;
+    if(req.path=="/api/catalog"){
+        const auto headers="ETag: "+cache.etag+"\r\n"+state.renew_cookie(req.header("cookie"));
+        if(req.header("if-none-match")==cache.etag){response_head(fd,"304 Not Modified","application/json",0,headers);return;}
+        if(response_head(fd,"200 OK","application/json",cache.body.size(),headers)&&!head)transmit(fd,cache.body.data(),cache.body.size(),Clock::now()+4s);
+        return;
+    }
+    constexpr std::string_view game_media="/api/game-media/";
+    if(!head&&req.path.starts_with(game_media)){
+        auto query=req.path.find("?after=",game_media.size());
+        auto game=req.path.substr(game_media.size(),query==req.path.npos?query:query-game_media.size());
+        if(!catalog.games.contains(game)){reply(fd,"404 Not Found");return;}
+        auto raw_cursor=query==req.path.npos?std::string{}:req.path.substr(query+7);
+        std::string cursor;
+        if(raw_cursor.size()<=96){
+            for(std::size_t i=0;i<raw_cursor.size();++i){
+                if(raw_cursor[i]=='%'&&i+2<raw_cursor.size()&&raw_cursor[i+1]=='2'&&(raw_cursor[i+2]=='F'||raw_cursor[i+2]=='f')){
+                    cursor.push_back('/');i+=2;
+                }else cursor.push_back(raw_cursor[i]);
+            }
+        }
+        if(raw_cursor.size()>96||cursor.size()>64||cursor.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_/")!=cursor.npos){
+            reply(fd,"400 Bad Request");return;
+        }
+        auto trophies=Json::array();
+        for(const auto& trophy:catalog.view["trophies"])if(field(trophy,"gameId",9)==game)
+            trophies.push_back(Json{{"id",field(trophy,"id",32)}});
+        auto page=Json::parse(web_capture_page(roots,profile,game,cursor,catalog.bindings.at(game),trophies.dump()),nullptr,false);
+        if(!state.refresh(profile)||!state.available){reply(fd,"503 Service Unavailable");return;}
+            if(!state.valid_cookie(req.header("cookie"))){reply(fd,"401 Unauthorized");return;}
+        if(state.current.hidden.contains(game)){reply(fd,"404 Not Found");return;}
+        if(!page.is_object()){reply(fd,"503 Service Unavailable");return;}
+        auto next=flag(page,"mediaMore")?field(page,"mediaCursor",64):std::string{};
+        if(flag(page,"partial")&&(next.empty()||next==cursor)){reply(fd,"503 Service Unavailable");return;}
+        Json items=Json::array();std::map<std::string,std::string> keys;
+        for(const auto& capture:page["memories"])
+            if(auto item=browser_capture(catalog,capture,keys);!item.is_null())items.push_back(std::move(item));
+        gallery.add(game,keys);
+        reply(fd,"200 OK",Json{{"captures",std::move(items)},{"next",next}}.dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+        return;
+    }
+    const auto image=[&](ArtRequest art){if(!images.start(client,req,roots,profile,std::move(art),state.current.pin,cache.revision))reply(fd,"503 Service Unavailable",{},"text/plain","Retry-After: 1\r\n");};
+    if(path=="/api/cover"&&catalog.games.contains(id)){image({"cover",id});return;}
+    if(path=="/api/trophy"){
+        for(const auto& trophy:catalog.view["trophies"]){
+            if(field(trophy,"id",32)==id&&flag(trophy,"earned")&&flag(trophy,"stateKnown")){
+                image({"trophy",id});return;
+            }
+        }
+    }
+    const std::string* key=nullptr;
+    if(auto media=catalog.media.find(id);media!=catalog.media.end())key=&media->second;
+    else if(auto media=gallery.entries.find(id);media!=gallery.entries.end()&&catalog.games.contains(media->second.first))key=&media->second.second;
+    if(key){
+        if(prepare&&path=="/api/download-ticket"){
+            if(transfers.download_busy()){reply(fd,"503 Service Unavailable");return;}
+            std::uint64_t size=0;FD media(open_web_capture(roots,profile,*key,size));
+            if(media.n<0){reply(fd,"404 Not Found");return;}
+            if(!state.refresh(profile)||!state.available){reply(fd,"503 Service Unavailable");return;}
+            if(!state.valid_cookie(req.header("cookie"))){reply(fd,"401 Unauthorized");return;}
+            const auto title=key->substr(key->find('/',key->find('/')+1)+1,9);
+            if(state.current.hidden.contains(title)){reply(fd,"404 Not Found");return;}
+            const auto token=state.authorize_download(id);
+            if(token.empty()){reply(fd,"429 Too Many Requests");return;}
+            reply(fd,"200 OK",Json{{"url",std::string(download_path)+id+"?ticket="+token}}.dump(),"application/json");
+            return;
+        }
+        if(path=="/api/preview"){image({"mediaThumb",*key});return;}
+        if(path=="/api/media"||path=="/api/download"||path=="/api/original"){
+            if(!transfers.start(client,req,roots,profile,*key,id,path!="/api/media",state.current.pin))
+                reply(fd,"503 Service Unavailable",{},"text/plain","Retry-After: 2\r\n");
+            return;
+        }
+    }
+    reply(fd,"404 Not Found");
+}
+enum class ServerVersion {absent,current,old};
+ServerVersion existing_server(std::uint32_t address) {
+    FD fd(socket(AF_INET,SOCK_STREAM,0));if(fd.n<0)return ServerVersion::absent;
+    sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(web_port);addr.sin_addr.s_addr=address;
+    const auto flags=fcntl(fd.n,F_GETFL,0);
+    if(flags<0||fcntl(fd.n,F_SETFL,flags|O_NONBLOCK)<0)return ServerVersion::absent;
+    if(connect(fd.n,reinterpret_cast<sockaddr*>(&addr),sizeof addr)!=0){
+        if(errno!=EINPROGRESS)return ServerVersion::absent;
+        pollfd pending{fd.n,POLLOUT,0};int error=0;socklen_t size=sizeof error;
+        if(poll(&pending,1,120)<=0||getsockopt(fd.n,SOL_SOCKET,SO_ERROR,&error,&size)!=0||error)return ServerVersion::absent;
+    }
+    constexpr char request[]="GET /internal/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    auto until=Clock::now()+700ms;
+    if(!transmit(fd.n,request,sizeof request-1,until))return ServerVersion::absent;
+    std::string result;
+    while(Clock::now()<until&&result.size()<2048){
+        pollfd wait{fd.n,POLLIN,0};if(poll(&wait,1,100)<=0)continue;
+        char bytes[512];auto n=recv(fd.n,bytes,sizeof bytes,MSG_DONTWAIT);
+        if(n<=0)break;
+        result.append(bytes,static_cast<std::size_t>(n));
+        if(result.starts_with("HTTP/1.1 200 ")){
+            if(result.ends_with(internal_status))return ServerVersion::current;
+            if(result.ends_with("TROFY-WEB-BETA/1")||result.ends_with("TROFY-WEB-BETA/2")||
+               result.ends_with("TROFY-WEB-BETA/3")||result.ends_with("TROFY-WEB-BETA/4")||result.ends_with("TROFY-WEB-BETA/5")||
+               result.ends_with("TROFY-WEB-BETA/6")||result.ends_with("TROFY-WEB-BETA/7")||result.ends_with("TROFY-WEB-BETA/8")||result.ends_with("TROFY-WEB-BETA/9"))return ServerVersion::old;
+        }
+    }
+    return ServerVersion::absent;
+}
+}
+
+void serve_web(unsigned profile,const Roots& roots,const std::function<bool(const std::string&)>& ack) {
+    FD lease(web_profile_lease(profile));
+    if(lease.n<0){
+        if(config(profile).pin.empty()){ack("WEB:STANDBY");return;}
+        auto lan=local_address();
+        if(lan.ip.empty()){ack("WEB:NO_LAN");return;}
+        for(unsigned attempt=0;attempt<3&&active_profile(profile);attempt++){
+            auto version=existing_server(lan.address);
+            if(version==ServerVersion::current){ack("http://"+lan.ip+":"+std::to_string(web_port));return;}
+            if(version==ServerVersion::old){ack("WEB:RESTART_REQUIRED");return;}
+            poll(nullptr,0,120);
+        }
+        ack("WEB:NOT_READY");return;
+    }
+    bool acknowledged=false;
+    const auto report=[&](const std::string& message){
+        if(acknowledged)return true;
+        if(!ack(message))return false;
+        acknowledged=true;alarm(0);return true;
+    };
+    SessionState state;
+    GalleryMedia gallery;
+    CatalogCache cache;
+    while(profile_availability(profile)!=Availability::other_profile){
+        if(!state.refresh(profile)){
+            if(!report("WEB:STANDBY"))return;
+            poll(nullptr,0,500);continue;
+        }
+        const auto lan=local_address();
+        if(lan.ip.empty()){
+            if(!report("WEB:NO_LAN"))return;
+            poll(nullptr,0,1200);continue;
+        }
+        const auto authority=lan.ip+":"+std::to_string(web_port);
+        FD listener(socket(AF_INET,SOCK_STREAM,0));
+        int yes=1;if(listener.n>=0)setsockopt(listener.n,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
+        sockaddr_in bound{};bound.sin_family=AF_INET;bound.sin_port=htons(web_port);bound.sin_addr.s_addr=lan.address;
+        if(listener.n<0||bind(listener.n,reinterpret_cast<sockaddr*>(&bound),sizeof bound)!=0||listen(listener.n,32)!=0){
+            if(!report("WEB:PORT_UNAVAILABLE"))return;
+            poll(nullptr,0,1200);continue;
+        }
+        if(!report("http://"+authority))return;
+        TransferPool transfers;
+        ImagePool images;
+        auto next_lan_check=Clock::now()+1200ms;
+        while(state.refresh(profile)){
+            if(Clock::now()>=next_lan_check){
+                const auto current_lan=local_address();
+                if(current_lan.address!=lan.address||current_lan.mask!=lan.mask)break;
+                next_lan_check=Clock::now()+1200ms;
+            }
+            pollfd wait{listener.n,POLLIN,0};if(poll(&wait,1,400)<=0)continue;
+            sockaddr_in peer{};socklen_t length=sizeof peer;
+            FD client(accept(listener.n,reinterpret_cast<sockaddr*>(&peer),&length));
+            if(client.n>=0)handle(client,peer,lan,authority,profile,roots,state,transfers,gallery,cache,images);
+        }
+        close(std::exchange(listener.n,-1));
+    }
+}
+}

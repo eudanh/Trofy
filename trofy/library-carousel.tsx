@@ -17,7 +17,7 @@ import type {ScreenProps} from "./screens";
 import {useCollectionPage} from "./collection-pages";
 import {ArtworkActivity,prefetchArtwork,useOriginalArtState} from "./original-art";
 type Props=ScreenProps&{onPhotoVisibilityChange?:(visible:boolean)=>void;index:number;setIndex:(i:number)=>void;filter:boolean;setFilter:(value:boolean)=>void;query:string;clearQuery:()=>void;search:()=>void;openTrophies:(g:Game)=>void};
-export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,setFilter,query,clearQuery,search,onPhotoVisibilityChange}:Props){
+export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,setFilter,query,clearQuery,search,onPhotoVisibilityChange,updateAvailable}:Props){
  const {focus,focusedKey}=useFocus();const {preferences,update}=useExperience();
  const [actions,setActions]=useState<Game|null>(null),[photo,setPhoto]=useState<Game|null>(null);
  const photoVisible=!!photo;
@@ -78,7 +78,7 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
  }}>
   <Box w={1600} h={900} c={p.card}>
    <ArtworkActivity active={!photo}>
-   <ConsoleHeader p={p} s={s} page="games" home={false} go={go} search={search} library/>
+   <ConsoleHeader p={p} s={s} page="games" home={false} go={go} search={search} library updateAvailable={updateAvailable}/>
    <Box x={180} y={100} w={600}><Label size={39} bold color={p.ink}>Sua biblioteca</Label><Label size={18} color={p.muted} style={{marginTop:5}}>{list.length} jogos{query?` · “${query}”`:""}</Label></Box>
    <Box x={1044} y={129} w={450}><View style={{flexDirection:"row",gap:14}}>
     <SelectionRail p={p} radius={24} height={49} gap={14} selected={filter?"library-platinum":"library-all"} choices={[

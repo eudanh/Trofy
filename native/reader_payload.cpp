@@ -11,6 +11,13 @@
 #include "persistent_store.hpp"
 #include "catalog_merge.hpp"
 #endif
+#ifdef TROFY_WEB_HELPER
+#include "web_service.hpp"
+#include <cstdlib>
+#ifndef TROFY_READER_TEST
+#include <sys/syscall.h>
+#endif
+#endif
 #include <cstring>
 #include <algorithm>
 #include <chrono>
@@ -26,8 +33,14 @@ extern "C" int sceUserServiceGetForegroundUser(int*);
 const char* trofy_store_test_root=nullptr;
 #endif
 namespace {using Clock=std::chrono::steady_clock;auto last_probe=Clock::time_point{};bool connected=true;
+#ifdef TROFY_WEB_HELPER
+bool serving_web=false;
+#endif
 }
 extern "C" bool trofy_payload_connected(){
+#ifdef TROFY_WEB_HELPER
+    if(serving_web)return true;
+#endif
     if(Clock::now()-last_probe<std::chrono::milliseconds(100))return connected;
     last_probe=Clock::now();pollfd fd{STDIN_FILENO,POLLIN,0};
     if(poll(&fd,1,0)<0||(fd.revents&(POLLHUP|POLLERR|POLLNVAL)))connected=false;
@@ -55,6 +68,10 @@ int main(int argc,char** argv){
 #ifdef TROFY_DISK_HELPER
         &&!trofy::reader_request_frame(request,"TFS4",4096)
 #endif
+#ifdef TROFY_WEB_HELPER
+        &&!trofy::reader_request_frame(request,"TFW1",1)
+        &&!trofy::reader_request_frame(request,"TFW2",1)
+#endif
         ))return 1;
     trofy::reader_language_id.store(trofy::request_language_id(request));
     int current=-1;
@@ -72,6 +89,35 @@ int main(int argc,char** argv){
     auto send=[&](const void* bytes,size_t size){auto q=static_cast<const unsigned char*>(bytes);
         while(size){pollfd fd{STDOUT_FILENO,POLLOUT,0};if(poll(&fd,1,100)<=0)return false;
             auto n=write(STDOUT_FILENO,q,std::min<size_t>(size,32768));if(n<=0)return false;q+=n;size-=n;}return true;};
+#ifdef TROFY_WEB_HELPER
+    if(!memcmp(request.magic,"TFW2",4)){
+        unsigned value=0;
+        do {arc4random_buf(&value,sizeof value);} while(value>=4294000000u);
+        char credentials[40]{};
+        snprintf(credentials,sizeof credentials,"%06u:",value%1000000u);
+        unsigned char ticket[16];arc4random_buf(ticket,sizeof ticket);
+        constexpr char hex[]="0123456789abcdef";
+        for(unsigned i=0;i<sizeof ticket;i++){
+            credentials[7+2*i]=hex[ticket[i]>>4];credentials[8+2*i]=hex[ticket[i]&15];
+        }
+        trofy::ReaderFrame frame{{'T','F','R','2'},request.profile,request.nonce,39,0};
+        return send(&frame,sizeof frame)&&send(credentials,39)?0:1;
+    }
+    if(!memcmp(request.magic,"TFW1",4)){
+#ifndef TROFY_READER_TEST
+        // Payload Manager classifies resident user payloads by the .elf suffix.
+        (void)syscall(SYS_thr_set_name,-1,"Trofy.elf");
+#endif
+        serving_web=true;
+        trofy::serve_web(request.profile,roots,[&](const std::string& status){
+            trofy::ReaderFrame frame{{'T','F','R','2'},request.profile,request.nonce,static_cast<unsigned>(status.size()),0};
+            const bool sent=send(&frame,sizeof frame)&&send(status.data(),status.size());
+            shutdown(STDOUT_FILENO,SHUT_RDWR);
+            return sent;
+        });
+        return 0;
+    }
+#endif
 #ifdef TROFY_DISK_HELPER
     if(!memcmp(request.magic,"TFS4",4)){
         std::string preferences(request.amount,'\0');auto q=preferences.data();size_t remaining=preferences.size();

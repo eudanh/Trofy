@@ -25,7 +25,6 @@ import {
 import type { Snapshot } from "./startup";
 import {
   GameBackdrop,
-  MemoryImage,
   Box,
   Button,
   Empty,
@@ -48,11 +47,16 @@ import type { Page, ScreenProps } from "./screens";
 import {LibraryCarousel} from "./library-carousel";
 import {AlbumGallery} from "./album-gallery";
 import {cue,ExperienceProvider,useExperience,playSectionTone,playTone} from "./experience";
-import {Settings} from "./settings";
+import {Settings,type SettingsSection} from "./settings";
+import {PinEditorModal} from "./web-settings";
+import {MediaViewer} from "./media-viewer";
+import {useAppUpdate,formatMegabytes} from "./update";
+import config from "./app.json";
+const appVersion=config.version.split(".").map(Number).join(".");
 import {visibleCollection} from "./visibility";
 import {ArtworkActivity,artworkLimitMiB,useOriginalArtState} from "./original-art";
 import type {ArtKind} from "./original-art";
-import {Opening} from "./brand";
+import {Opening,TrofyMark} from "./brand";
 import {captureTitle} from "./i18n";
 type OpeningAsset = {kind: ArtKind; id: string};
 function OpeningImage({kind,id}:OpeningAsset){
@@ -76,18 +80,21 @@ function TrofyApp() {
   const {focus,focusedKey}=useFocus();
   const detailTabs=["Resumo","Troféus","Memórias"] as const;
   const [memoryEntry,setMemoryEntry]=useState<string|null>(null);
+  const [settingsSection,setSettingsSection]=useState<SettingsSection>("language");
   const pendingHeaderFocus=useRef<string|null>(null);
-  const {preferences,update}=useExperience();
+  const {preferences,update,hydrated}=useExperience();
   const theme=preferences.theme;
   const momentLimit=preferences.momentLimit;
   const localSnapshot = useRef<Snapshot>(emptySnapshot);
   const [photoVisible,setPhotoVisible]=useState(false);
+  const [pinEditorOpen,setPinEditorOpen]=useState(false);
   const [libraryPage, setLibraryPage] = useState(0);
   const [homeMomentPage, setHomeMomentPage] = useState(0);
   const [page, setPage] = useState<Page>("home"),
     [selected, setSelected] = useState<Game | null>(null),
     [trophy, setTrophy] = useState<Trophy | null>(null),
     [image, setImage] = useState<Memory | null>(null),
+    [imageList, setImageList] = useState<Memory[]>([]),
     [rawSnapshot, setSnapshot] = useState<Snapshot>(emptySnapshot),
     [opening, setOpening] = useState(true),
     [splashExit, setSplashExit] = useState(false),
@@ -98,11 +105,25 @@ function TrofyApp() {
     [query, setQuery] = useState(""),
     [keyboard, setKeyboard] = useState(false),
     [detailTab, setDetailTab] = useState("Resumo");
+  const appUpdate=useAppUpdate({
+    currentVersion:appVersion,
+    autoCheck:true,
+    startupReady:!opening,
+    inUpdateSettings:page==="settings"&&settingsSection==="update",
+    onApplying:()=>{(globalThis as {__ps5ReactNative?:{exit?:()=>void}}).__ps5ReactNative?.exit?.();},
+  });
+  const updateAvailable=appUpdate.status.available||appUpdate.status.state==="ready";
+  const showUpdatePopup=!opening&&!keyboard&&!image&&!trophy&&!pinEditorOpen&&page!=="settings"&&page!=="diagnostics"&&updateAvailable&&Boolean(appUpdate.status.latestVersion)&&appUpdate.status.latestVersion!==preferences.dismissedUpdateVersion&&appUpdate.status.state!=="applying";
   const snapshot=visibleCollection(rawSnapshot,preferences.hiddenGames);
   const p = palettes[theme];
   useEffect(()=>{
+    if(showUpdatePopup){
+      pendingHeaderFocus.current=null;
+      if(focusedKey!=="update-popup-open"&&focusedKey!=="update-popup-later"){focus("update-popup-open");}
+      return;
+    }
     if(pendingHeaderFocus.current){focus(pendingHeaderFocus.current);pendingHeaderFocus.current=null;}
-  },[page,keyboard,selected?.id,detailTab,focus]);
+  },[page,keyboard,selected?.id,detailTab,showUpdatePopup,focusedKey,focus]);
   useLayoutEffect(()=>{
     if(splashExit)focus("nav-home");
   },[splashExit,focus]);
@@ -167,8 +188,12 @@ function TrofyApp() {
       clearTimeout(done);
     };
   }, []);
-  function go(next: Page) {
+  function go(next: Page, options?: { settingsSection?: SettingsSection }) {
     if(next!==page)playSectionTone(preferences.sound);
+    if(next==="settings"){
+      if(options?.settingsSection)setSettingsSection(options.settingsSection);
+      else if(page!=="diagnostics")setSettingsSection("language");
+    }
     if(next==="trophies"&&next!==page){
       setTrophyFilter("Todas");
       setTrophyGame("all");
@@ -239,6 +264,7 @@ function TrofyApp() {
     return false;
   }
   function tabs(action: string) {
+    if (showUpdatePopup) return true;
     if (keyboard || image || trophy || opening) return false;
     if(action==="touchpad"){go("settings");return true;}
     if (action !== "l1" && action !== "r1") return false;
@@ -258,12 +284,17 @@ function TrofyApp() {
     }
     return true;
   }
+  function openImage(memory: Memory, list?: Memory[]) {
+    setImage(memory);
+    setImageList(list && list.length ? list : [memory]);
+  }
   const props: ScreenProps = {
     p,
     s: snapshot,
     go,
     open,
-    show: setImage,
+    show: openImage,
+    updateAvailable,
     inspect: setTrophy,
     demo: () => setSnapshot(demoSnapshot),
     momentLimit,
@@ -280,8 +311,19 @@ function TrofyApp() {
     index: trophyPage,
     setIndex: setTrophyPage,
   };
+  function dismissUpdatePopup() {
+    if(appUpdate.status.latestVersion)update({dismissedUpdateVersion:appUpdate.status.latestVersion});
+    pendingHeaderFocus.current=selected?`detail-${detailTab}`:page==="games"?"library-all":`nav-${page}`;
+    focus(pendingHeaderFocus.current);
+  }
+  function openUpdateFromPopup() {
+    playTone(cue.record);
+    if(appUpdate.status.latestVersion)update({dismissedUpdateVersion:appUpdate.status.latestVersion});
+    pendingHeaderFocus.current=appUpdate.status.available||appUpdate.status.state==="ready"||appUpdate.status.state==="downloading"?"settings-update-action":"settings-update-check";
+    go("settings",{settingsSection:"update"});
+  }
   function settings() {
-    return <Settings p={p} games={rawSnapshot.games} diagnostics={()=>go("diagnostics")}/>;
+    return <Settings p={p} games={rawSnapshot.games} initialSection={settingsSection} appUpdate={appUpdate} diagnostics={()=>go("diagnostics")} onOpenPinEditor={()=>setPinEditorOpen(true)}/>;
   }
   function content() {
     if (selected)
@@ -386,72 +428,180 @@ function TrofyApp() {
             {!selected&&page!=="settings"&&page!=="stats"&&<Box x={155} y={108} w={1290}><CollectionMetrics s={snapshot} p={p} width={1290} /></Box>}
             <Box x={155} y={page==="settings"?110:selected||page==="stats"?128:190} w={1290} h={658}>{content()}</Box>
           </>}
-          {page!=="diagnostics"&&!carousel&&!albumGallery ? <ConsoleHeader p={p} s={snapshot} page={page} home={page === "home" && !selected} go={go} search={search} trophyFilter={trophyFilter} /> : null}
+          {page!=="diagnostics"&&!carousel&&!albumGallery ? <ConsoleHeader p={p} s={snapshot} page={page} home={page === "home" && !selected} go={go} search={search} trophyFilter={trophyFilter} updateAvailable={updateAvailable} /> : null}
         </FocusScope>
         </ArtworkActivity>
         {page!=="diagnostics"&&!photoVisible?<HeaderUnderline p={p} page={page} home={page==="home"&&!selected} focusedKey={focusedKey}/>:null}
         {page!=="diagnostics"&&!carousel?<Footer background={p.bg} right={snapshot.mode==="demo"?<Label size={12} color={p.muted}>Demonstração · Dados ilustrativos</Label>:undefined}>
-          <ControlHint control="X" label={focusedKey?.startsWith("nav-")?"Selecionar":focusedKey?.startsWith("memory-")?"Abrir prévia":focusedKey?.startsWith("trophy-card-")?"Ver conquista":page==="home"||page==="activity"||page==="stats"?"Abrir registro":"Selecionar"} color={p.muted}/>
-          {page!=="home"||selected?<ControlHint control="○" label="Voltar" color={p.muted}/>:null}
-          {page!=="settings"?<ControlHint control={page==="gallery"?"L2 / R2":"L1 / R1"} label={page==="gallery"?"Rolar":"Navegar"} color={p.muted}/>:null}
+          <ControlHint control="X" label={showUpdatePopup?"Selecionar":focusedKey?.startsWith("nav-")?"Selecionar":focusedKey?.startsWith("memory-")?"Abrir prévia":focusedKey?.startsWith("trophy-card-")?"Ver conquista":page==="home"||page==="activity"||page==="stats"?"Abrir registro":"Selecionar"} color={p.muted}/>
+          {!showUpdatePopup&&(page!=="home"||selected)?<ControlHint control="○" label="Voltar" color={p.muted}/>:null}
+          {!showUpdatePopup&&page!=="settings"?<ControlHint control={page==="gallery"?"L2 / R2":"L1 / R1"} label={page==="gallery"?"Rolar":"Navegar"} color={p.muted}/>:null}
           <ControlHint control="options" label="Sair" color={p.muted}/>
         </Footer>:null}
         {keyboard?<SearchKeyboard p={p} initial={query} submit={text=>{closeSearch();setQuery(text);go("games");}} close={closeSearch}
           shoulder={action=>{if(action==="l1"){closeSearch();goToTab("stats");}}}/>:null}
-        {trophy ? <TrophyDetail trophy={trophy} snapshot={snapshot} p={p} show={setImage} close={() => setTrophy(null)} /> : null}
+        {trophy ? <TrophyDetail trophy={trophy} snapshot={snapshot} p={p} show={openImage} close={() => setTrophy(null)} /> : null}
         {image ? (
-          <Box w={1600} h={900} c="#0D1725" style={{ zIndex: 12 }}>
-            <FocusScope
-              autoFocus
-              trap
-              onBack={() => {
-                setImage(null);
-                return true;
-              }}
-            >
-              <Box x={110} y={45} w={1380}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <Label translate={false} size={24} color="#FFFFFF" bold>
-                    {captureTitle(image.title)}
-                  </Label>
-                  <Button
-                    p={p}
-                    onPress={() => setImage(null)}
-                    label="Fechar imagem"
-                  >
-                    <Icon name="close" color="#FFFFFF" size={26} />
-                  </Button>
-                </View>
-              </Box>
-              <Box x={110} y={112}>
-                <MemoryImage memory={image} width={1380} height={665} />
-              </Box>
-              {image.kind === "video" ? <Box x={110} y={780} w={1380}><Label size={19} color="#B7C9DD">Prévia do clipe</Label></Box> : null}
-              <Box x={110} y={825} w={1380}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Label color="#B7C9DD" size={18}>
-                    {playedDate(image.date)} · {image.artKey ? "Imagem ilustrativa" : image.kind === "video" ? "Prévia de vídeo local" : "Captura local"}
-                  </Label>
-                  <Label color="#B7C9DD" size={18}>
-                    ○ Voltar
-                  </Label>
-                </View>
-              </Box>
-            </FocusScope>
-          </Box>
+          <MediaViewer
+            initial={image}
+            initialList={imageList}
+            live={live}
+            close={() => {
+              setImage(null);
+              setImageList([]);
+            }}
+          />
         ) : null}
-        {opening ? <Opening ready={splashExit} motionEnabled={preferences.motion}/> : null}
+        {showUpdatePopup ? (() => {
+          const popupSizeBytes = appUpdate.status.bytesTotal || appUpdate.status.size;
+          const popupSize = popupSizeBytes > 0 ? formatMegabytes(popupSizeBytes) : "—";
+          return (
+            <Box w={1600} h={900} c="#0812249E" style={{ zIndex: 14 }}>
+              <FocusScope autoFocus trap onBack={() => true} onAction={() => true}>
+                <Box
+                  x={530}
+                  y={284}
+                  w={540}
+                  h={332}
+                  c={p.card}
+                  style={{
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    borderColor: p.line,
+                    paddingTop: 30,
+                    paddingBottom: 30,
+                    paddingLeft: 32,
+                    paddingRight: 32,
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                      <View
+                        style={{
+                          width: 26,
+                          height: 26,
+                          borderRadius: 7,
+                          backgroundColor: "#0B2E82",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <TrofyMark size={16} />
+                      </View>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Label translate={false} size={12} bold color={p.muted} style={{ letterSpacing: 1.4 }}>
+                          TROFY
+                        </Label>
+                        <Label translate={false} size={12} bold color={p.muted}>
+                          ·
+                        </Label>
+                        <Label size={12} bold color={p.muted} style={{ letterSpacing: 1.4 }}>
+                          ATUALIZAÇÃO
+                        </Label>
+                      </View>
+                    </View>
+
+                    <Label size={26} bold color={p.ink} style={{ marginTop: 16 }}>
+                      Atualização disponível
+                    </Label>
+                    <Label size={15} color={p.muted} lines={2} style={{ marginTop: 6 }}>
+                      Nenhuma instalação automática acontece sem a sua confirmação.
+                    </Label>
+
+                    <View style={{ height: 1, backgroundColor: p.soft, marginTop: 18, marginBottom: 14 }} />
+
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                        <Label translate={false} size={14} color={p.muted}>
+                          {`v${appUpdate.status.currentVersion} →`}
+                        </Label>
+                        <Label translate={false} size={14} bold color={p.ink}>
+                          {`v${appUpdate.status.latestVersion}`}
+                        </Label>
+                      </View>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Label size={14} color={p.muted}>Tamanho</Label>
+                        <Label translate={false} size={14} bold color={p.ink}>{popupSize}</Label>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                    <View
+                      style={{
+                        flex: 1,
+                        borderRadius: 12,
+                        borderWidth: 2,
+                        borderColor: focusedKey === "update-popup-open" ? "#082F6D" : "transparent",
+                      }}
+                    >
+                      <Button
+                        p={p}
+                        focusKey="update-popup-open"
+                        label="Atualizar"
+                        pressScale={0.97}
+                        onPress={openUpdateFromPopup}
+                        nextFocusLeft="update-popup-open"
+                        nextFocusRight="update-popup-later"
+                        nextFocusUp="update-popup-open"
+                        nextFocusDown="update-popup-open"
+                        style={{
+                          height: 46,
+                          paddingTop: 0,
+                          paddingBottom: 0,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          backgroundColor: focusedKey === "update-popup-open" ? p.accent : p.card,
+                          borderColor: focusedKey === "update-popup-open" ? p.accent : p.line,
+                          justifyContent: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <Icon name="download" size={17} color={focusedKey === "update-popup-open" ? "#FFFFFF" : p.ink} />
+                        <Label size={15} bold color={focusedKey === "update-popup-open" ? "#FFFFFF" : p.ink}>Atualizar</Label>
+                      </Button>
+                    </View>
+                    <View
+                      style={{
+                        width: 158,
+                        borderRadius: 12,
+                        borderWidth: 2,
+                        borderColor: focusedKey === "update-popup-later" ? "#082F6D" : "transparent",
+                      }}
+                    >
+                      <Button
+                        p={p}
+                        focusKey="update-popup-later"
+                        label="Depois"
+                        pressScale={0.97}
+                        onPress={() => { playTone(cue.key); dismissUpdatePopup(); }}
+                        nextFocusLeft="update-popup-open"
+                        nextFocusRight="update-popup-later"
+                        nextFocusUp="update-popup-later"
+                        nextFocusDown="update-popup-later"
+                        style={{
+                          height: 46,
+                          paddingTop: 0,
+                          paddingBottom: 0,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          justifyContent: "center",
+                          backgroundColor: focusedKey === "update-popup-later" ? p.accent : p.card,
+                          borderColor: focusedKey === "update-popup-later" ? p.accent : p.line,
+                        }}
+                      >
+                        <Label size={15} bold color={focusedKey === "update-popup-later" ? "#FFFFFF" : p.ink}>Depois</Label>
+                      </Button>
+                    </View>
+                  </View>
+                </Box>
+              </FocusScope>
+            </Box>
+          );
+        })() : null}
+        {pinEditorOpen ? <PinEditorModal p={p} close={() => setPinEditorOpen(false)} /> : null}
+        {opening ? <Opening ready={splashExit} motionEnabled={preferences.motion} showSlogan={hydrated}/> : null}
       </View>
     </FocusScope>
   );

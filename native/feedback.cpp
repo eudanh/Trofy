@@ -17,6 +17,12 @@ bool audio_tried=false,audio_ready=false,connected=false,lighting=false;unsigned
 unsigned square_focus_generation=0;
 bool square_hold_enabled=false,square_hold_haptics=false,hold_rumbling=false;
 bool vibration_enabled=true;
+bool text_repaint_pending=false;
+JSValue refresh_text(JSContext*,JSValueConst,int,JSValueConst*){
+    // Apply after the JS/layout commits, immediately before the presented frame.
+    text_repaint_pending=true;
+    return JS_UNDEFINED;
+}
 std::int64_t hold_rumble_due=0;
 JSValue square_hold(JSContext* ctx,JSValueConst,int argc,JSValueConst* argv){++square_focus_generation;square_hold_enabled=argc>=1&&JS_ToBool(ctx,argv[0]);square_hold_haptics=argc>=2&&JS_ToBool(ctx,argv[1]);return JS_UNDEFINED;}
 std::string light_title;std::int64_t last_tone=0,light_due=0;int light_attempts=0;
@@ -84,10 +90,11 @@ void trofy_square_hold_feedback(float progress){
     if(now>=hold_rumble_due){pad->rumble(.015f+.075f*std::clamp(progress,0.0f,1.0f),.075f);hold_rumble_due=now+30000;}
 }
 void trofy_feedback_profile(unsigned value){profile=value;}
+bool trofy_take_text_repaint(){const bool pending=text_repaint_pending;text_repaint_pending=false;return pending;}
 void trofy_feedback_tick(bool value,double){connected=value;if(!pad)return;
     if(!connected){navigation_pulse.cancel(stop_pulse);return;}
     auto now=hui::sys::monotonic_us();navigation_pulse.tick(now,start_pulse,stop_pulse);
     if(lighting&&!light_title.empty()&&now>=light_due){unsigned rgb=0;if(trofy_cover_color(light_title.c_str(),rgb)){pad->set_light_bar((rgb>>16)&255,(rgb>>8)&255,rgb&255);light_title.clear();}else if(--light_attempts<=0)light_title.clear();else light_due=now+200000;}
 }
 void trofy_feedback_stop(){if(pad)navigation_pulse.cancel(stop_pulse);lighting=false;if(pad){pad->rumble(.001f,.001f);pad->tick(.01f);pad->set_light_bar(0,0,64);}audio.stop();pad=nullptr;}
-void trofy_install_feedback(JSContext* ctx,JSValueConst global){auto api=JS_NewObject(ctx);JS_SetPropertyStr(ctx,api,"photoOpen",JS_NewCFunction(ctx,photo_open,"photoOpen",0));JS_SetPropertyStr(ctx,api,"squareHold",JS_NewCFunction(ctx,square_hold,"squareHold",1));JS_SetPropertyStr(ctx,api,"tone",JS_NewCFunction(ctx,tone,"tone",1));JS_SetPropertyStr(ctx,api,"pulse",JS_NewCFunction(ctx,pulse,"pulse",1));JS_SetPropertyStr(ctx,api,"vibration",JS_NewCFunction(ctx,vibration,"vibration",1));JS_SetPropertyStr(ctx,api,"light",JS_NewCFunction(ctx,light,"light",2));JS_SetPropertyStr(ctx,api,"readPreferences",JS_NewCFunction(ctx,read_preferences,"readPreferences",0));JS_SetPropertyStr(ctx,api,"savePreferences",JS_NewCFunction(ctx,preferences,"savePreferences",1));JS_SetPropertyStr(ctx,api,"storageReady",JS_NewCFunction(ctx,storage_ready,"storageReady",0));JS_SetPropertyStr(ctx,api,"preferencesState",JS_NewCFunction(ctx,preference_state,"preferencesState",0));JS_SetPropertyStr(ctx,global,"__trofyFeedback",api);}
+void trofy_install_feedback(JSContext* ctx,JSValueConst global){auto api=JS_NewObject(ctx);JS_SetPropertyStr(ctx,api,"refreshText",JS_NewCFunction(ctx,refresh_text,"refreshText",0));JS_SetPropertyStr(ctx,api,"photoOpen",JS_NewCFunction(ctx,photo_open,"photoOpen",0));JS_SetPropertyStr(ctx,api,"squareHold",JS_NewCFunction(ctx,square_hold,"squareHold",1));JS_SetPropertyStr(ctx,api,"tone",JS_NewCFunction(ctx,tone,"tone",1));JS_SetPropertyStr(ctx,api,"pulse",JS_NewCFunction(ctx,pulse,"pulse",1));JS_SetPropertyStr(ctx,api,"vibration",JS_NewCFunction(ctx,vibration,"vibration",1));JS_SetPropertyStr(ctx,api,"light",JS_NewCFunction(ctx,light,"light",2));JS_SetPropertyStr(ctx,api,"readPreferences",JS_NewCFunction(ctx,read_preferences,"readPreferences",0));JS_SetPropertyStr(ctx,api,"savePreferences",JS_NewCFunction(ctx,preferences,"savePreferences",1));JS_SetPropertyStr(ctx,api,"storageReady",JS_NewCFunction(ctx,storage_ready,"storageReady",0));JS_SetPropertyStr(ctx,api,"preferencesState",JS_NewCFunction(ctx,preference_state,"preferencesState",0));JS_SetPropertyStr(ctx,global,"__trofyFeedback",api);}

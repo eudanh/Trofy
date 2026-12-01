@@ -52,6 +52,7 @@ def dangerous(symbol):
 def audit_reader(nm, payload, objects, sdk_evidence):
     # Linking never lets a Trofy object use the SDK exception itself.
     reports = []
+    web_listener = {"bind", "listen"}
     for obj in objects:
         report = subprocess.check_output([str(nm), str(obj)], text=True)
         for symbol in symbols(report):
@@ -62,7 +63,8 @@ def audit_reader(nm, payload, objects, sdk_evidence):
                 raise RuntimeError("Owned-store adapter outside reviewed module: "+str(obj))
             if symbol=="__real_write" and Path(obj).name not in ('payload-persistent_store.cpp.o','payload-payload_barriers.c.o'):
                 raise RuntimeError("Owned-store write bypass outside reviewed module: "+str(obj))
-            if symbol.startswith(("kernel_", "mdbg_", "__crt_", "__patch_")) or dangerous(symbol):
+            reviewed_listener = Path(obj).name=="payload-web_service.cpp.o" and symbol in web_listener
+            if symbol.startswith(("kernel_", "mdbg_", "__crt_", "__patch_")) or (dangerous(symbol) and not reviewed_listener):
                 raise RuntimeError("Trofy reader object requests a privileged operation: " + symbol)
         reports.append(report)
     report = subprocess.check_output([str(nm), str(payload)], text=True)
@@ -70,10 +72,48 @@ def audit_reader(nm, payload, objects, sdk_evidence):
     for symbol in found & SDK_DENIED_STUBS:
         if "__wrap_"+symbol not in found:
             raise RuntimeError("SDK stub has no deny wrapper: " + symbol)
-    unexpected = sorted(symbol for symbol in found if dangerous(symbol) and symbol not in SDK_PROCESS_BOOTSTRAP|SDK_DENIED_STUBS)
+    unexpected = sorted(symbol for symbol in found if dangerous(symbol) and symbol not in SDK_PROCESS_BOOTSTRAP|SDK_DENIED_STUBS|web_listener)
     if unexpected:
         raise RuntimeError("Unreviewed payload capability: " + ", ".join(unexpected))
     return {"sdk_version": "0.42", "sdk_archive_sha256": SDK_ARCHIVE_SHA256,
             "sdk_files": sdk_evidence, "sdk_process_bootstrap_symbols": sorted(found & SDK_PROCESS_BOOTSTRAP),
             "trofy_objects_privileged_calls": [], "sdk_denied_stubs": sorted(found & SDK_DENIED_STUBS), "sdk_process_permissions_changed": True,
+            "web_listener_symbols": sorted(found & web_listener), "console_hardware_validated": False}, report
+
+
+def audit_updater(nm, payload, objects, sdk_evidence):
+    network_calls = {"socket", "connect", "send", "recv", "sendto", "recvfrom", "setsockopt", "getsockopt", "getaddrinfo", "freeaddrinfo"}
+    allowed_net_prefixes = ("sceNetInit", "sceNetPool", "sceNetResolver", "sceNetGetRandom")
+    forbidden_sony_tls = ("sceNetCtl", "sceSsl", "sceHttp", "sceHttps")
+    fs_barriers = {"__real_open", "__real_write", "trofy_store_openat", "trofy_store_mkdirat",
+                   "trofy_store_fstatat", "trofy_store_unlinkat", "trofy_store_renameat", "trofy_store_dup"}
+    for obj in objects:
+        name = Path(obj).name
+        syms = symbols(subprocess.check_output([str(nm), "--undefined-only", str(obj)], text=True))
+        if syms & SDK_PROCESS_BOOTSTRAP:
+            raise RuntimeError("Unexpected SDK permission symbol in updater object " + str(obj))
+        bad_sony_tls = [s for s in syms if s.startswith(forbidden_sony_tls)]
+        if bad_sony_tls:
+            raise RuntimeError("Forbidden Sony HTTP/SSL symbol in " + name + ": " + ", ".join(sorted(bad_sony_tls)))
+        bad_net = [s for s in syms if (s.startswith(allowed_net_prefixes) or s in network_calls)]
+        if name != "updater-update_http.c.o" and bad_net:
+            raise RuntimeError("Network symbols escaped update_http.c in " + name + ": " + ", ".join(sorted(bad_net)))
+        if (name == "updater-update_http.c.o" or name.startswith("mbedtls-")) and (syms & fs_barriers):
+            raise RuntimeError("Filesystem barrier leaked into TLS/HTTP module: " + name)
+    report = subprocess.check_output([str(nm), str(payload)], text=True)
+    found = symbols(report)
+    for symbol in found & SDK_DENIED_STUBS:
+        if "__wrap_" + symbol not in found:
+            raise RuntimeError("SDK stub has no deny wrapper: " + symbol)
+    unexpected = sorted(symbol for symbol in found if dangerous(symbol) and symbol not in SDK_PROCESS_BOOTSTRAP | SDK_DENIED_STUBS)
+    if unexpected:
+        raise RuntimeError("Unreviewed updater payload capability: " + ", ".join(unexpected))
+    bad_payload_tls = sorted(symbol for symbol in found if symbol.startswith(forbidden_sony_tls))
+    if bad_payload_tls:
+        raise RuntimeError("Forbidden Sony HTTP/SSL symbol in updater payload: " + ", ".join(bad_payload_tls))
+    return {"sdk_version": "0.42", "sdk_archive_sha256": SDK_ARCHIVE_SHA256,
+            "sdk_files": sdk_evidence, "sdk_process_bootstrap_symbols": sorted(found & SDK_PROCESS_BOOTSTRAP),
+            "trofy_objects_privileged_calls": [], "sdk_denied_stubs": sorted(found & SDK_DENIED_STUBS),
+            "sdk_process_permissions_changed": True, "https_only_github_hosts": True,
+            "tls_stack": "mbedtls-3.6.4+cacert",
             "console_hardware_validated": False}, report

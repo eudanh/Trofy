@@ -19,7 +19,7 @@ function LoadingRay({side,index,enabled}:{side:number;index:number;enabled:boole
    </Svg>
  </motion.View>;
 }
-export function Opening({ready,motionEnabled}:{ready:boolean;motionEnabled:boolean}){
+export function Opening({ready,motionEnabled,showSlogan=true}:{ready:boolean;motionEnabled:boolean;showSlogan?:boolean}){
  return <motion.View initial={{opacity:1}} animate={{opacity:ready?0:1}}
   transition={{type:"tween",duration:motionEnabled?.28:.08,delay:motionEnabled?.57:0}}
   style={{position:"absolute",left:0,top:0,width:1600,height:900,backgroundColor:"#0B2E82",zIndex:20}}>
@@ -32,7 +32,7 @@ export function Opening({ready,motionEnabled}:{ready:boolean;motionEnabled:boole
   </motion.View>
   <View style={{position:"absolute",left:0,top:530,width:1600,alignItems:"center",gap:12}}>
    <Label size={48} bold color="#FFFFFF">Trofy</Label>
-   <Label size={18} color="#BED0EE">Cada jogo, uma história.</Label>
+   {showSlogan?<Label size={18} color="#BED0EE">Cada jogo, uma história.</Label>:null}
   </View>
  </motion.View>;
 }

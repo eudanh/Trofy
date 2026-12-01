@@ -9,8 +9,8 @@ namespace {
 // A temporary reader invokes the decoder serially on demand. Bound even a
 // malformed PNG's inflation allocations, not just its declared dimensions.
 struct alignas(std::max_align_t) Allocation {std::size_t bytes;};
-std::size_t decode_bytes=0;
-std::size_t decode_limit=12*1024*1024;
+thread_local std::size_t decode_bytes=0;
+thread_local std::size_t decode_limit=12*1024*1024;
 void* image_allocate(std::size_t n){
     if(n>decode_limit||decode_bytes>decode_limit-n)return nullptr;
     auto p=static_cast<Allocation*>(std::malloc(sizeof(Allocation)+n));

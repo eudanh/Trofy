@@ -27,10 +27,14 @@ int main(){
  std::this_thread::sleep_for(std::chrono::milliseconds(360));trofy::store_tick();
  for(int i=0;i<100&&trofy::preferences_state()==1;i++)std::this_thread::sleep_for(std::chrono::milliseconds(5));
  assert(calls==1&&last=="{\"sound\":3}"&&trofy::preferences_state()==2);
+ const std::string full_prefs="{\"theme\":\"blue\",\"motion\":true,\"momentLimit\":3,\"haptic\":0,\"light\":true,\"vibration\":true,\"sound\":3,\"language\":\"auto\",\"updateAutoCheck\":true,\"dismissedUpdateVersion\":\"0.3.46\",\"hiddenGames\":[],\"photoStyle\":\"ceramic\",\"web\":{\"enabled\":true,\"automatic\":true,\"pin\":\"123456\"}}";
+ trofy::save_preferences(1,full_prefs);
+ for(int i=0;i<220&&trofy::preferences_state()==1;i++){trofy::store_tick();std::this_thread::sleep_for(std::chrono::milliseconds(5));}
+ assert(calls==2&&last==full_prefs&&trofy::preferences_state()==2&&trofy::cached_preferences(1)==full_prefs);
  transient=1;trofy::save_preferences(1,"{\"motion\":false}");
  for(int i=0;i<220&&trofy::preferences_state()==1;i++){trofy::store_tick();std::this_thread::sleep_for(std::chrono::milliseconds(5));}
- assert(calls==3&&trofy::preferences_state()==2&&trofy::cached_preferences(1)=="{\"motion\":false}");
+ assert(calls==4&&trofy::preferences_state()==2&&trofy::cached_preferences(1)=="{\"motion\":false}");
  succeed=false;trofy::save_preferences(1,"{}");trofy::store_stop();
- assert(calls==4&&trofy::preferences_state()==0&&trofy::cached_preferences(1)=="{\"motion\":false}");
+ assert(calls==5&&trofy::preferences_state()==0&&trofy::cached_preferences(1)=="{\"motion\":false}");
  std::cout<<"PASS: hydration gate, profile isolation, debounced latest-only save, acknowledgment and failure fallback\n";
 }

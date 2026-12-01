@@ -1,0 +1,32 @@
+[
+  {
+    "family": "TrofyCJKkr",
+    "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf",
+    "sourceSha256": "6bcb2a0703aa137e874fc2dffa85f6c21ba9a67fa329e81b8c801663af7e992a",
+    "subsetSha256": "76df942ef03776c43b6d2f53db9ca9fd76fd6eece89094e28f17821cc65a1bd6",
+    "glyphCount": 459,
+    "license": "SIL Open Font License 1.1",
+    "modification": "Renamed UI subset created with fontTools 4.54.1. Cubic CFF outlines converted to quadratic TrueType outlines with maximum error of 1 font unit. Copyright and license metadata preserved.",
+    "file": "trofy/assets/TrofyCJKkr.ttf"
+  },
+  {
+    "family": "TrofyCJKsc",
+    "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+    "sourceSha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+    "subsetSha256": "6bee28b7e5f26bbe54bbd443b12cc1f0ac0c07d55940e4a03caa18ae5dea674a",
+    "glyphCount": 538,
+    "license": "SIL Open Font License 1.1",
+    "modification": "Renamed UI subset created with fontTools 4.54.1. Cubic CFF outlines converted to quadratic TrueType outlines with maximum error of 1 font unit. Copyright and license metadata preserved.",
+    "file": "trofy/assets/TrofyCJKsc.ttf"
+  },
+  {
+    "family": "TrofyCJKjp",
+    "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf",
+    "sourceSha256": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
+    "subsetSha256": "641253a99f0ed3209773d0f374019261829b9fdf94658198ee50aa206dad284a",
+    "glyphCount": 567,
+    "license": "SIL Open Font License 1.1",
+    "modification": "Renamed UI subset created with fontTools 4.54.1. Cubic CFF outlines converted to quadratic TrueType outlines with maximum error of 1 font unit. Copyright and license metadata preserved.",
+    "file": "trofy/assets/TrofyCJKjp.ttf"
+  }
+]

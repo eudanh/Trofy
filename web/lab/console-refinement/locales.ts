@@ -1,12 +1,6 @@
 // UI text only. Console-provided game names, trophy names and descriptions
 // are kept as supplied by the console, outside this catalog.
 export const messages = [
- ["Trofy no GitHub", "Trofy on GitHub", "Trofy en GitHub", "Trofy sur GitHub"],
- ["Encontre o código-fonte, baixe novas versões e relate problemas.", "Find the source code, download new releases, and report issues.", "Consulta el código fuente, descarga nuevas versiones e informa de problemas.", "Consultez le code source, téléchargez les nouvelles versions et signalez les problèmes."],
- ["Desenvolvido com", "Made with", "Desarrollado con", "Développé avec"],
- ["por eudanh", "by eudanh", "por eudanh", "par eudanh"],
- ["Escaneie para abrir", "Scan to open", "Escanea para abrir", "Scannez pour ouvrir"],
-
  ["Idioma","Language","Idioma","Langue"],
  ["Controle","Controller","Mando","Manette"],
  ["Vibração","Vibration","Vibración","Vibration"],
@@ -204,6 +198,7 @@ export const messages = [
  ["Prévia do clipe","Clip preview","Vista previa del clip","Aperçu du clip"],
  ["Prévia de vídeo","Video preview","Vista previa de vídeo","Aperçu vidéo"],
  ["Prévia de vídeo local","Local video preview","Vista previa de vídeo local","Aperçu vidéo local"],
+ ["Prévia do clipe · A reprodução de vídeo ainda não está disponível neste candidato.","Clip preview · Video playback is not available in this candidate yet.","Vista previa del clip · La reproducción de vídeo aún no está disponible en esta versión.","Aperçu du clip · La lecture vidéo n'est pas encore disponible dans cette version."],
  ["Nenhuma prévia disponível nesta leitura.","No preview available in this read.","No hay vista previa disponible en esta lectura.","Aucun aperçu disponible lors de cette lecture."],
  ["Nenhuma captura acessível nos dois últimos jogos.","No accessible captures for the last two games.","No hay capturas accesibles de los dos últimos juegos.","Aucune capture accessible pour les deux derniers jeux."],
  ["Nenhuma captura acessível para este jogo e perfil.","No accessible captures for this game and profile.","No hay capturas accesibles para este juego y perfil.","Aucune capture accessible pour ce jeu et ce profil."],
@@ -224,12 +219,6 @@ export const messages = [
  ["Cancelar ajuste","Cancel adjustment","Cancelar ajuste","Annuler le réglage"],
  ["Fechar Modo foto","Close Photo mode","Cerrar modo foto","Fermer le mode photo"],
  ["Modo foto: triângulo ajusta ou fixa a imagem","Photo mode: triangle adjusts or confirms the image","Modo foto: triángulo ajusta o fija la imagen","Mode photo : triangle ajuste ou valide l'image"],
- ["Canal oficial do Trofy","Official Trofy channel","Canal oficial de Trofy","Chaîne officielle de Trofy"],
- ["Acompanhe novas versões, correções e novidades do projeto.","Follow new releases, fixes and project news.","Sigue las nuevas versiones, correcciones y novedades del proyecto.","Suivez les nouvelles versions, les correctifs et les actualités du projet."],
- ["Como entrar","How to join","Cómo unirte","Comment rejoindre la chaîne"],
- ["Aponte a câmera do celular para o QR Code ou busque pelo nome de usuário no Telegram.","Point your phone camera at the QR code or search for the username in Telegram.","Apunta la cámara de tu teléfono al código QR o busca el nombre de usuario en Telegram.","Pointez l’appareil photo de votre téléphone vers le code QR ou recherchez le nom d’utilisateur dans Telegram."],
- ["Acesso pelo celular","Join from your phone","Acceso desde el móvil","Accès depuis votre téléphone"],
- ["Compartilhe no X com #trofy","Share on X with #trofy","Comparte en X con #trofy","Partagez sur X avec #trofy"],
  ["MINHA JORNADA","MY JOURNEY","MI RECORRIDO","MON PARCOURS"],
  ["COLEÇÃO COMPLETA","COLLECTION COMPLETE","COLECCIÓN COMPLETA","COLLECTION COMPLÈTE"],
  ["PLATINADO","PLATINUM EARNED","PLATINO CONSEGUIDO","PLATINE OBTENU"],
@@ -286,5 +275,6 @@ export const messages = [
  ["Volte ao álbum para consultar novamente.","Return to the album to try again.","Vuelve al álbum para intentarlo de nuevo.","Revenez à l’album pour réessayer."],
  ["Ver conquista","View trophy","Ver trofeo","Voir le trophée"],
  ["Abrir prévia","Open preview","Abrir vista previa","Ouvrir l’aperçu"],
+ ["Veja o vídeo no Trofy Web.","Watch the video in Trofy Web.","Ve el vídeo en Trofy Web.","Regardez la vidéo dans Trofy Web."],
  ["de histórias","of stories","de historias","d’histoires"],
 ] as const;

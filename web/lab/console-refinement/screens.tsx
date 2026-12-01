@@ -188,54 +188,35 @@ export function Trophies({
   const {preferences}=useExperience();
   const gamePosition=s.games.findIndex(g=>g.id===gameId);
   const [chipWindow,setChipWindow]=useState(()=>Math.max(0,gamePosition-4));
-  const chipStart=Math.min(chipWindow,Math.max(0,s.games.length-5));
+  const chipStart=Math.min(Math.max(0,s.games.length-5),Math.max(gamePosition-4,Math.min(chipWindow,Math.max(0,gamePosition))));
   const chipRenderStart=Math.max(0,chipStart-1);
   const gameCursor=useRef(gamePosition);
   const gameKey=(id:string)=>"trophy-game-"+id;
-  const allKey=gameKey("all");
-  const filterKey="trophy-filter-"+filter;
-  const filterRowFocus=useRef(filterKey);
-  if(focusedKey?.startsWith("trophy-filter-"))filterRowFocus.current=focusedKey;
-  const filterEntry=filterRowFocus.current;
-  const firstCard=list[0]?"trophy-card-"+list[0].id:undefined;
-  const inGameRow=!!focusedKey?.startsWith("trophy-game-");
-  const focusedGame=s.games.findIndex(g=>gameKey(g.id)===focusedKey);
-  const gameRowFocus=useRef(allKey);
-  if(inGameRow&&focusedKey)gameRowFocus.current=focusedKey;
-  const chipKey=(i:number)=>i<0?allKey:i>=chipStart&&i<chipStart+5&&s.games[i]?gameKey(s.games[i].id):"__trofy-edge";
-  const rememberedGame=s.games.findIndex(g=>gameKey(g.id)===gameRowFocus.current);
-  const rowEntry=rememberedGame>=chipStart&&rememberedGame<chipStart+5?gameRowFocus.current:allKey;
-  const highlightGame=inGameRow?focusedGame:-1;
-  const revealChip=(next:number)=>setChipWindow(start=>next<0?0:Math.max(next-4,Math.min(start,next)));
+  const chipKey=(i:number)=>i<0?"trophy-game-all":i>=chipStart&&i<chipStart+5&&s.games[i]?gameKey(s.games[i].id):"__trofy-edge";
   const choose=(id:string)=>{
     const next=s.games.findIndex(g=>g.id===id);
     if(gameCursor.current===next)return;
     gameCursor.current=next;
-    revealChip(next);
+    setChipWindow(start=>next<0?0:Math.max(next-4,Math.min(start,next)));
     setGameId(id);setIndex(0);
   };
-  const cycleGame=(delta:number)=>{
+  const cycleGame=(delta:number,moveFocus=false)=>{
     const from=gameCursor.current;
-    const next=Math.max(-1,Math.min(s.games.length-1,from+delta));
-    if(next===from)return;
+    if(from<0&&delta<0)return;
+    const next=Math.max(moveFocus?-1:0,Math.min(s.games.length-1,from+delta));
+    if(next===from||!s.games.length)return;
     const id=s.games[next]?.id??"all";
-    if(inGameRow)requestedFocus.current=gameKey(id);
+    if(moveFocus)requestedFocus.current=gameKey(id);
     choose(id);
-  };
-  const browseGame=(delta:number)=>{
-    const next=focusedGame+delta;
-    const item=s.games[next];
-    if(!item)return;
-    requestedFocus.current=gameKey(item.id);
-    revealChip(next);
   };
   const changePage=(delta:number)=>{const next=Math.max(0,Math.min(pages-1,index+delta));if(next!==index){if(focusedKey?.startsWith("trophy-card-"))requestedFocus.current="first-trophy";setIndex(next);}};
   useNavigationEvents(e=>{
     if(e.type==="action"&&!e.handled&&!game&&focusedKey==="nav-trophies"&&(e.action==="l2"||e.action==="r2"))cycleGame(e.action==="r2"?1:-1);
     if(e.type==="blocked"&&cardFocus>=0){
       if(e.direction==="down"&&cardFocus>=list.length-2)changePage(1);
+      if(e.direction==="up"&&cardFocus<2)changePage(-1);
     }
-    if(e.type==="blocked"&&!game&&focusedKey?.startsWith("trophy-game-")&&(e.direction==="left"||e.direction==="right"))browseGame(e.direction==="right"?1:-1);
+    if(e.type==="blocked"&&!game&&focusedKey?.startsWith("trophy-game-")&&(e.direction==="left"||e.direction==="right"))cycleGame(e.direction==="right"?1:-1,true);
   });
   useLayoutEffect(()=>{
     gameCursor.current=gamePosition;
@@ -243,25 +224,25 @@ export function Trophies({
     if(!target)return;
     const key=target==="first-trophy"?(list[0]?"trophy-card-"+list[0].id:""):target;
     if(key&&focus(key))requestedFocus.current=null;
-  },[gamePosition,index,list[0]?.id,chipStart,focus]);
+  },[gamePosition,index,list[0]?.id,focus]);
   return (
     <FocusScope autoFocus={false} onAction={(a:string)=>{
       if(a==="l2"||a==="r2"){
         const delta=a==="r2"?1:-1;
         if(game||focusedKey?.startsWith("trophy-card-"))changePage(delta);
-        else cycleGame(delta);
+        else cycleGame(delta,!!focusedKey?.startsWith("trophy-game-"));
         return true;
       }
-      if(focusedKey?.startsWith("trophy-card-")){const at=list.findIndex(t=>`trophy-card-${t.id}`===focusedKey);if(a==="down"&&at>=list.length-2){changePage(1);return true;}}
+      if(focusedKey?.startsWith("trophy-card-")){const at=list.findIndex(t=>`trophy-card-${t.id}`===focusedKey);if(a==="down"&&at>=list.length-2){changePage(1);return true;}if(a==="up"&&at<2&&index>0){changePage(-1);return true;}}
       return false;
     }}>
       <Title p={p}>
         {game ? "Troféus do jogo" : "Sua coleção de conquistas"}
       </Title>
       <View style={{ flexDirection: "row", gap: 10, marginTop: 8 }}>
-        <SelectionRail p={p} showConfirmed focusOnly selected={filterKey} choices={["Todas","Conquistadas","A conquistar"].map(f=>({
+        <SelectionRail p={p} selected={"trophy-filter-"+filter} choices={["Todas","Conquistadas","A conquistar"].map(f=>({
           id:"trophy-filter-"+f,label:f,width:134,activate:()=>{setFilter(f);setIndex(0);},
-          navigation:{nextFocusUp:game?"detail-Troféus":"nav-trophies",nextFocusDown:game?(firstCard??"trophy-filter-"+f):rowEntry}
+          navigation:game?undefined:{nextFocusDown:gameKey(gameId)}
         }))}/>
         <Label
           color={p.muted}
@@ -272,24 +253,23 @@ export function Trophies({
         </Label>
       </View>
       {!game?<View style={{flexDirection:"row",gap:8,marginTop:12}}>
-        <SelectionRail p={p} height={40} showConfirmed focusOnly selected={gameId==="all"?allKey:undefined} choices={[{
-          id:"trophy-game-all",label:"Todos os jogos",width:150,activate:()=>choose("all"),
-          navigation:{nextFocusRight:s.games.length?chipKey(0):allKey,nextFocusUp:filterEntry,nextFocusDown:firstCard??allKey}
+        <SelectionRail p={p} height={40} selected={gameId==="all"?"trophy-game-all":undefined} choices={[{
+          id:"trophy-game-all",label:"Todos os jogos",width:150,activate:()=>choose("all"),onFocus:()=>choose("all"),
+          navigation:{nextFocusRight:chipKey(0),nextFocusUp:"trophy-filter-"+filter}
         }]}/>
         <View style={{width:1100,height:40,overflow:"hidden"}}>
           <motion.View initial={false} animate={{x:motionOffset(-chipStart*220)}}
             transition={{type:"tween",duration:preferences.motion?.18:0,ease:"easeOut"}} style={{position:"absolute",left:0,top:0,width:1100,height:40}}>
             {s.games.slice(chipRenderStart,chipStart+6).map((g,i)=><Box key={g.id} x={(chipRenderStart+i)*220} w={212} h={40} c={p.card} style={{borderRadius:9}}/>)}
-            {highlightGame>=chipRenderStart&&highlightGame<chipStart+6?<Slide rect={{x:highlightGame*220,y:0,width:212,height:40}} color={p.accent} radius={9}/>:null}
+            {gamePosition>=0?<Slide rect={{x:gamePosition*220,y:0,width:212,height:40}} color={p.accent} radius={9}/>:null}
             {s.games.slice(chipRenderStart,chipStart+6).map((g,i)=>{
               const n=chipRenderStart+i,id=gameKey(g.id),selected=gameId===g.id;
               return <View key={g.id} focusable={n>=chipStart&&n<chipStart+5} focusKey={id} accessibilityLabel={"Troféus de "+g.title}
-                onPress={()=>choose(g.id)}
-                nextFocusLeft={chipKey(n-1)} nextFocusRight={chipKey(n+1)} nextFocusUp={filterEntry} nextFocusDown={firstCard??id}
+                onFocus={()=>choose(g.id)} onPress={()=>choose(g.id)}
+                nextFocusLeft={chipKey(n-1)} nextFocusRight={chipKey(n+1)} nextFocusUp={"trophy-filter-"+filter}
                 style={{position:"absolute",left:n*220,top:0,width:212,height:40,paddingLeft:10,paddingRight:10,
                  borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:"transparent"}}>
-                {selected?<Box x={94} y={34} w={24} h={3} c={n===highlightGame?"#FFFFFF":p.accent} style={{borderRadius:2,pointerEvents:"none"}}/>:null}
-                <Label translate={false} size={16} bold={selected||n===highlightGame} color={n===highlightGame?"#FFFFFF":p.ink} lines={1} style={{width:192,textAlign:"center"}}>{g.title}</Label>
+                <Label translate={false} size={16} bold={selected} color={selected?"#FFFFFF":p.ink} lines={1} style={{width:192,textAlign:"center"}}>{g.title}</Label>
               </View>;
             })}
           </motion.View>
@@ -310,7 +290,7 @@ export function Trophies({
           <Button
             key={t.id}
             focusKey={`trophy-card-${t.id}`}
-            nextFocusUp={i<2?(game?filterEntry:rowEntry):undefined}
+            nextFocusUp={i<2&&index>0?"__trofy-edge":undefined}
             nextFocusDown={i>=list.length-2&&index+1<pages?"__trofy-edge":undefined}
             p={p}
             onPress={() => inspect(t)}
@@ -368,7 +348,7 @@ export function Trophies({
   );
 }
 const galleryPositions = new Map<string, { cursors: string[]; batch: number; page: number }>();
-function LocalGallery({p,s,game,show,onAlbums,onDetailEntry}: ScreenProps & {game:Game;onAlbums?:()=>void;onDetailEntry?:(key:string|null)=>void}) {
+function LocalGallery({p,s,game,show,onAlbums}: ScreenProps & {game:Game;onAlbums?:()=>void}) {
   const chosen=game;
   useNavigationSound(["memory-","gallery-"],game.id);
   const key=chosen?.id??"";const saved=galleryPositions.get(key);
@@ -378,16 +358,6 @@ function LocalGallery({p,s,game,show,onAlbums,onDetailEntry}: ScreenProps & {gam
   const response=useCollectionPage("media",key,position.cursors[position.batch]??"",!!key&&s.mode==="live");
   const rows=s.mode==="live"?response.value?.memories??[]:s.memories.filter(m=>m.gameId===key);
   const list=rows.slice(position.page*2,position.page*2+2);
-  const firstKey=list[0]?`memory-${list[0].id}`:null;
-  const {focus,focusedKey}=useFocus();
-  const restoreMemoryFocus=useRef(false);
-  useLayoutEffect(()=>{
-    onDetailEntry?.(firstKey);
-    if(firstKey&&restoreMemoryFocus.current){focus(firstKey);restoreMemoryFocus.current=false;}
-    return ()=>onDetailEntry?.(null);
-  },[firstKey,focus,onDetailEntry]);
-  const canNext=position.page*2+2<rows.length||!!(response.value?.mediaMore&&response.value.mediaCursor&&response.value.mediaCursor!==position.cursors[position.batch]);
-  const canPrevious=position.page>0||position.batch>0;
   const next=()=>{
     if(position.page*2+2<rows.length)setPosition({...position,page:position.page+1});
     else if(response.value?.mediaMore&&response.value.mediaCursor&&response.value.mediaCursor!==position.cursors[position.batch]){
@@ -395,19 +365,19 @@ function LocalGallery({p,s,game,show,onAlbums,onDetailEntry}: ScreenProps & {gam
     }
   };
   const previous=()=>{if(position.page>0)setPosition({...position,page:position.page-1});else if(position.batch>0)setPosition({...position,batch:position.batch-1,page:0});};
-  return <FocusScope autoFocus={false} onAction={(a:string)=>{if(a==="l2"||a==="r2"){if(onDetailEntry&&focusedKey?.startsWith("memory-")&&(a==="l2"?canPrevious:canNext))restoreMemoryFocus.current=true;(a==="l2"?previous:next)();return true;}return false;}}>
+  return <FocusScope autoFocus={false} onAction={(a:string)=>{if(a==="l2"){previous();return true;}if(a==="r2"){next();return true;}return false;}}>
     <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}><Title translate={false} p={p}>{chosen.title}</Title>{onAlbums?<Button p={p} focusKey="gallery-all-albums" label="Voltar aos álbuns" onPress={onAlbums}><Icon name="back" color={p.accent}/><Label color={p.accent}>Álbuns</Label></Button>:null}</View>
     <View style={{flexDirection:"row",gap:16,alignItems:"center",marginTop:8}}>
       <Label color={p.muted}>Capturas e clipes locais</Label>
       <Label size={14} color={p.muted}>L2 / R2 · Páginas</Label>
     </View>
     <View style={{flexDirection:"row",flexWrap:"wrap",gap:18,marginTop:12}}>
-      {list.map(m=><MemoryTile key={m.id} memory={m} p={p} width={635} height={260} onPress={()=>show(m)} navigation={onDetailEntry?{nextFocusUp:"detail-Memórias",nextFocusDown:canPrevious?"detail-memory-prev":canNext?"detail-memory-next":`memory-${m.id}`}:undefined}/>)}
+      {list.map(m=><MemoryTile key={m.id} memory={m} p={p} width={635} height={260} onPress={()=>show(m)}/>)}
     </View>
     <View style={{flexDirection:"row",gap:20,alignItems:"center",marginTop:12}}>
-      <Button p={p} focusKey={onDetailEntry?"detail-memory-prev":undefined} focusable={!onDetailEntry||canPrevious} nextFocusUp={onDetailEntry?firstKey??"detail-Memórias":undefined} onPress={previous}><Icon name="left" color={p.accent}/><Label color={p.accent}>Anterior</Label></Button>
+      <Button p={p} onPress={previous}><Icon name="left" color={p.accent}/><Label color={p.accent}>Anterior</Label></Button>
       <Label color={p.muted}>Página {position.batch*6+position.page+1}</Label>
-      <Button p={p} focusKey={onDetailEntry?"detail-memory-next":undefined} focusable={!onDetailEntry||canNext} nextFocusUp={onDetailEntry?firstKey??"detail-Memórias":undefined} onPress={next}><Label color={p.accent}>Próxima</Label><Icon name="right" color={p.accent}/></Button>
+      <Button p={p} onPress={next}><Label color={p.accent}>Próxima</Label><Icon name="right" color={p.accent}/></Button>
     </View>
     {(response.value||s.mode!=="live")&&!rows.length?<Label color={p.muted} style={{marginTop:24}}>Nenhuma captura acessível para este jogo e perfil.</Label>:null}
     {response.error?<Label color={p.muted} style={{marginTop:24}}>Não foi possível consultar esta página de capturas.</Label>:null}
@@ -441,7 +411,7 @@ function RecentGallery({p,s,show}:ScreenProps){
   <View style={{flexDirection:"row",gap:20,marginTop:12}}><Button p={p} label="Capturas anteriores" onPress={()=>move(-6)}><Label color={p.accent}>Anterior</Label></Button><Button p={p} label="Mais capturas" onPress={()=>move(6)}><Label color={p.accent}>Mais capturas ↓</Label></Button></View>
  </FocusScope>;
 }
-export function Gallery(props: ScreenProps & { game?: Game; onDetailEntry?:(key:string|null)=>void }) {
+export function Gallery(props: ScreenProps & { game?: Game }) {
  return props.game?<LocalGallery {...props} game={props.game}/>:<RecentGallery {...props}/>;
 }
 function DemoGallery({ p, s, game, show }: ScreenProps & { game?: Game }) {
@@ -514,7 +484,6 @@ export function GameSummary({
           </Label>
           <Button
             p={p}
-            focusKey="detail-summary-content" nextFocusUp="detail-Resumo"
             onPress={() => setTab("Troféus")}
             style={{ marginTop: 18, alignSelf: "flex-start" }}
           >
@@ -532,7 +501,6 @@ export function GameSummary({
             .map((t) => (
               <Button
                 p={p}
-                nextFocusUp="detail-summary-content"
                 onPress={() => inspect(t)}
                 key={t.id}
                 style={{

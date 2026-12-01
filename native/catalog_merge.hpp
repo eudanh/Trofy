@@ -50,10 +50,12 @@ inline CatalogJson merge_catalog(const CatalogJson& old,const CatalogJson& fresh
     std::map<std::string,CatalogJson> games;
     if(valid_old)for(auto g:old["games"]){if(!g.is_object()||!g.contains("id")||!g["id"].is_string())continue;auto id=g["id"].get<std::string>();if(catalog_title(id)){if(fresh.value("indexComplete",false))g["historical"]=true;games[id]=g;}}
     std::set<std::string> fresh_trophies;
+    if(fresh.contains("trophies")&&fresh["trophies"].is_array())for(const auto& t:fresh["trophies"])
+        if(t.is_object()&&t.contains("gameId")&&t["gameId"].is_string())fresh_trophies.insert(t["gameId"].get<std::string>());
     if(fresh.contains("games")&&fresh["games"].is_array())for(auto g:fresh["games"]){
         if(!g.is_object()||!g.contains("id")||!g["id"].is_string())continue;auto id=g["id"].get<std::string>();if(!catalog_title(id))continue;
         auto previous=games.find(id);
-        if(g.value("trophiesKnown",false))fresh_trophies.insert(id);
+        if(g.value("detailLoaded",false))fresh_trophies.insert(id);
         if(previous!=games.end()){
             const auto& p=previous->second;
             if(g.value("title",id)==id&&p.contains("title"))g["title"]=p["title"];

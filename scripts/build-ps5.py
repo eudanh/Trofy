@@ -6,6 +6,7 @@ Only fixed loopback IPC to an existing reader loader; no external network,
 installer, archive, elevation or browser-capture code is linked.
 """
 import argparse, hashlib, io, json, os, re, shlex, shutil, subprocess, sys, tarfile, zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -13,6 +14,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument('--framework',type=Path,default=ROOT/'vendor/ps5-react')
 parser.add_argument('--llvm',type=Path,default=Path('/usr/lib/llvm-18/bin'))
 parser.add_argument('--incremental',action='store_true',help='Reuse pinned framework objects/tools; always rebuild Trofy and generated objects')
+parser.add_argument('--web-diagnostics',action='store_true',help='Enable browser-only diagnostics by default in this test build')
 parser.add_argument('--local-reader',action='store_true',help='Include reviewed one-shot local reader; hardware validation pending')
 args=parser.parse_args()
 framework=args.framework.resolve()
@@ -26,18 +28,22 @@ prepare_build_inputs(ROOT,framework)
 sys.path.insert(0,str(framework/'tools'))
 import common
 from exfat_image import build_image
-from payload_audit import verify_sdk, audit_reader
+from payload_audit import verify_sdk, audit_reader, audit_updater
 from json_native import prepare_native_json
 from presentation_assets import presentation_files
 subprocess.run([sys.executable,ROOT/'scripts/prepare-reader.py'],check=True)
 subprocess.run([sys.executable,ROOT/'scripts/prepare-image-codecs.py'],check=True)
+subprocess.run([sys.executable,ROOT/'scripts/prepare-updater.py'],check=True)
 reader=ROOT/'vendor/trofy-reader'
 reader_lock=json.loads((ROOT/'scripts/reader-dependencies.json').read_text())
+updater_lock=json.loads((ROOT/'scripts/updater-dependencies.json').read_text())
 version=json.loads((ROOT/'package.json').read_text())['version']
 def source_inventory():
     inputs=[p for base in ('trofy','native','scripts') for p in sorted((ROOT/base).rglob('*'))
             if p.is_file() and p.suffix!='.pyc' and '__pycache__' not in p.parts]
-    inputs += [ROOT/name for name in ('package.json','package-lock.json','web/controller.ts', 'docs/images/trofy-logo.png','THIRD_PARTY_NOTICES.md')]
+    inputs += [ROOT/name for name in ('package.json','package-lock.json','web/controller.ts',
+      'web/lab/trofy-web-paired.html','docs/images/trofy-logo.png','docs/QRCODE-MIT.txt','THIRD_PARTY_NOTICES.md')]
+    inputs += sorted((ROOT/'web/lab/trofy-web').glob('*.ts*'))+sorted((ROOT/'web/lab/trofy-web').glob('*.css'))
     return {str(p.relative_to(ROOT)):common.digest(p) for p in inputs}
 source_inputs=source_inventory()
 
@@ -46,7 +52,7 @@ deps=framework/'.deps';er=deps/'embeddedReact';hui=deps/'platform';sdk=deps/'sdk
 gl=deps/'ps5-opengl-sdk-1.0.0/sdk';llvm=args.llvm
 config=json.loads((ROOT/'trofy/app.json').read_text(encoding='utf-8-sig'))
 assert config['filesystemAccess']=='sandbox' and not config['networking']
-env={**os.environ,'LLVM_CONFIG':str(llvm/'llvm-config'),'PS5_CLANG':str(llvm/'clang'),'PS5_PAYLOAD_SDK':str(sdk),'USE_CCACHE':'0'}
+env={**os.environ,'TROFY_WEB_DIAGNOSTICS':'1' if args.web_diagnostics else '0','LLVM_CONFIG':str(llvm/'llvm-config'),'PS5_CLANG':str(llvm/'clang'),'PS5_PAYLOAD_SDK':str(sdk),'USE_CCACHE':'0'}
 
 def run(command,name,cwd=None):
     # All app-owned/generated objects are rebuilt even in incremental mode.
@@ -159,6 +165,7 @@ for i,source in enumerate(sources):
     if source.name=='persistent_store.cpp':
         command.insert(3,'-DTROFY_STORE_SESSION_ONLY=1')
         if args.local_reader:command.insert(3,'-DTROFY_REMOTE_STORE=1')
+    if source.name=='read_only_api.cpp' and args.local_reader:command.insert(3,'-DTROFY_LOCAL_READER=1')
     if source.name=='sqlite3.c':
         command.remove('-Werror')
         command[3:3]=['-DSQLITE_THREADSAFE=1','-DSQLITE_TEMP_STORE=3','-DSQLITE_OMIT_WAL','-DSQLITE_OMIT_LOAD_EXTENSION','-DSQLITE_DEFAULT_MEMSTATUS=0']
@@ -172,10 +179,13 @@ if args.local_reader:
     # Keep the SDK startup exception tied to the reviewed official bytes.
     sdk_evidence=verify_sdk(sdk,deps/'sdk.zip')
     payload_objects=[]
-    for source in (ROOT/'native/collector.cpp',ROOT/'native/reader_payload.cpp',ROOT/'native/payload_barriers.c',ROOT/'native/artwork.cpp',ROOT/'native/persistent_store.cpp',ROOT/'native/store_syscalls.c'):
+    web_assets=build/'web_assets.generated.cpp'
+    run(['node.exe' if windows_node else 'node',node_path(ROOT/'scripts/build-web-assets.mjs'),
+         node_path(build/'embedded-web'),node_path(web_assets),*(['--diagnostics'] if args.web_diagnostics else [])],'web-assets',ROOT)
+    for source in (ROOT/'native/collector.cpp',ROOT/'native/reader_payload.cpp',ROOT/'native/payload_barriers.c',ROOT/'native/artwork.cpp',ROOT/'native/persistent_store.cpp',ROOT/'native/store_syscalls.c',ROOT/'native/web_service.cpp',web_assets):
         obj=build/('payload-'+source.name+'.o');cpp=source.suffix=='.cpp'
         run(['sh',hui/'tooling/prospero-clang18',*(['-std=c++20','-fno-exceptions','-fno-rtti'] if cpp else ['-std=c11']),
-             '-O2','-Wall','-Wextra','-Werror','-DTROFY_READER_PAYLOAD=1','-DTROFY_DISK_HELPER=1','-DJSON_NOEXCEPTION=1',
+             '-O2','-Wall','-Wextra','-Werror','-DTROFY_READER_PAYLOAD=1','-DTROFY_DISK_HELPER=1','-DTROFY_WEB_HELPER=1','-DJSON_NOEXCEPTION=1',
              '-I',reader,'-I',ROOT/'native','-c',source,'-o',obj],'payload-'+source.name)
         payload_objects.append(obj)
     image_lock=json.loads((ROOT/'scripts/image-dependencies.json').read_text())
@@ -220,6 +230,72 @@ if args.local_reader:
         run(['sh',hui/'tooling/prospero-clang18',*(['-std=c++20','-fno-exceptions','-fno-rtti'] if cpp else ['-std=c11']),
              '-O2','-Wall','-Wextra','-Werror','-c',source,'-o',obj],'compile-'+source.name)
         objects.append(obj)
+    mbed=ROOT/'vendor/trofy-mbedtls'
+    mbed_dir=build/'updater-mbedtls';mbed_dir.mkdir(exist_ok=True)
+    mbed_stamp=common.digest(ROOT/'scripts/updater-dependencies.json')+':'+common.digest(ROOT/'native/trofy_mbedtls_config.h')
+    mbed_stamp_file=mbed_dir/'stamp.txt'
+    mbed_reuse=args.incremental and mbed_stamp_file.is_file() and mbed_stamp_file.read_text()==mbed_stamp
+    mbed_sources=sorted((mbed/'library').glob('*.c'))
+    mbed_objects=[mbed_dir/('mbedtls-'+s.name+'.o') for s in mbed_sources]
+    if not (mbed_reuse and all(o.is_file() for o in mbed_objects)):
+        print('Building: updater-mbedtls (',len(mbed_sources),'files)',flush=True)
+        def compile_mbed(pair):
+            s,o=pair
+            res=subprocess.run(['sh',str(hui/'tooling/prospero-clang18'),'-std=c11','-O2','-ffunction-sections','-fdata-sections',
+                '-DPROSPERO=1','-DMBEDTLS_USER_CONFIG_FILE="trofy_mbedtls_config.h"',
+                '-I',str(ROOT/'native'),'-I',str(mbed/'include'),'-I',str(mbed/'library'),'-c',str(s),'-o',str(o)],
+                env=env,capture_output=True,text=True)
+            return s.name,res.returncode,res.stderr
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for name,rc,err in pool.map(compile_mbed,zip(mbed_sources,mbed_objects)):
+                if rc:
+                    print(err[-8000:])
+                    raise RuntimeError('updater-mbedtls '+name+' failed')
+        mbed_stamp_file.write_text(mbed_stamp)
+    pem_lines=[];keep_pem=False
+    for line in (ROOT/'vendor/trofy-updater/cacert.pem').read_text(encoding='utf-8').splitlines():
+        if line=='-----BEGIN CERTIFICATE-----':keep_pem=True
+        if keep_pem:pem_lines.append(line)
+        if line=='-----END CERTIFICATE-----':keep_pem=False
+    pem_bytes=('\n'.join(pem_lines)+'\n').encode('ascii')
+    cacert_c=build/'updater-cacert.c'
+    cacert_c.write_text('const unsigned char trofy_updater_ca_pem[]={'+','.join(map(str,pem_bytes))+',0};\nconst unsigned long trofy_updater_ca_pem_size='+str(len(pem_bytes)+1)+';\n')
+    cacert_obj=build/'updater-cacert.c.o'
+    run(['sh',hui/'tooling/prospero-clang18','-std=c11','-O2','-ffunction-sections','-fdata-sections','-c',cacert_c,'-o',cacert_obj],'updater-cacert')
+
+    updater_objects=[]
+    for source in (ROOT/'native/update_service.cpp',ROOT/'native/update_payload.cpp',ROOT/'native/update_http.c',ROOT/'native/payload_barriers.c',ROOT/'native/store_syscalls.c'):
+        obj=build/('updater-'+source.name+'.o');cpp=source.suffix=='.cpp'
+        cmd=['sh',hui/'tooling/prospero-clang18',*(['-std=c++20','-fno-exceptions','-fno-rtti'] if cpp else ['-std=c11']),
+             '-O2','-Wall','-Wextra','-Werror','-ffunction-sections','-fdata-sections','-DPROSPERO=1','-DJSON_NOEXCEPTION=1',
+             f'-DTROFY_APP_VERSION="{version}"','-I',reader,'-I',ROOT/'native']
+        if source.name=='update_http.c':
+            cmd.extend(['-DMBEDTLS_USER_CONFIG_FILE="trofy_mbedtls_config.h"','-I',mbed/'include'])
+        cmd.extend(['-c',source,'-o',obj])
+        run(cmd,'updater-'+source.name)
+        updater_objects.append(obj)
+    updater_payload=build/'trofy-updater.elf'
+    run([sdk/'bin/prospero-clang++','-fno-exceptions','-fno-rtti','-Wl,--gc-sections',
+         '-Wl,--undefined=__wrap_fork,--undefined=__wrap_execve','-o',updater_payload,*updater_objects,*mbed_objects,cacert_obj,
+         objects[sources.index(reader/'sha256.c')],
+         '-lkernel_sys','-lSceUserService','-lSceNet',
+         deps/'libclang_rt.builtins-x86_64.a',
+         *('-Wl,--wrap='+w for w in payload_wraps)],'updater-link')
+    updater_review,updater_symbols=audit_updater(llvm/'llvm-nm',updater_payload,[*updater_objects,*mbed_objects,cacert_obj],sdk_evidence)
+    updater_dynamic=subprocess.check_output([llvm/'llvm-readelf','--dynamic',updater_payload],text=True)
+    if 'sceSystemServiceParamGetInt' in updater_symbols or 'libSceSystemService' in updater_dynamic:
+        raise RuntimeError('Language dependency escaped into the updater helper')
+    (build/'updater-audit.log').write_text(updater_symbols)
+    (build/'updater-review.json').write_text(json.dumps(updater_review,indent=2))
+    raw_updater=updater_payload.read_bytes()
+    if len(raw_updater)>6*1024*1024:raise RuntimeError('Updater payload exceeds upload budget')
+    updater_embedded=build/'updater-embedded.c'
+    updater_embedded.write_text('const unsigned char trofy_updater_elf[]={'+','.join(map(str,raw_updater))+'};\nconst unsigned long trofy_updater_elf_size='+str(len(raw_updater))+';\n')
+    for source in (ROOT/'native/update_broker.cpp',updater_embedded):
+        obj=build/(source.name+'.o');cpp=source.suffix=='.cpp'
+        run(['sh',hui/'tooling/prospero-clang18',*(['-std=c++20','-fno-exceptions','-fno-rtti'] if cpp else ['-std=c11']),
+             '-O2','-Wall','-Wextra','-Werror','-I',ROOT/'native','-c',source,'-o',obj],'compile-'+source.name)
+        objects.append(obj)
 libs=sdk/'target/lib';agc=[gl/'lib/libSceAgc.so',gl/'lib/libSceAgcDriver.so']
 pie=build/'trofy-pie.elf';elf=build/'eboot.elf'
 wraps=['malloc','calloc','realloc','free','posix_memalign','malloc_usable_size','sceSystemServiceHideSplashScreen','sceKernelDebugOutText','open','fopen','freopen','unlink','remove','rename','mkdir','rmdir','chmod','truncate','ftruncate','getenv','system','fdopen','write','pwrite','fchmod','fchown','chown']
@@ -233,7 +309,7 @@ param.update(titleId=config['titleId'],conceptId=config['titleId'][4:],contentId
 param['localizedParameters']['en-US']['titleName']='Trofy'
 (package/'sce_sys/param.json').write_text(json.dumps(param,indent=2))
 art_files=presentation_files(ROOT/'trofy/sce_sys')
-# Remove obsolete presentation PNGs from local staging only.
+# Remove omitted menu art and obsolete launch PNG from local staging only.
 for obsolete in ('pic0.png','pic1.png'):
     staged=package/'sce_sys'/obsolete
     if staged.is_file():staged.unlink()
@@ -245,6 +321,11 @@ shutil.copy2(reader/'JSON-LICENSE',notices/'JSON-LICENSE')
 shutil.copy2(ROOT/'vendor/trofy-jxrlib/LICENSE',notices/'JXR-LICENSE')
 shutil.copy2(reader/'bcdec.h',notices/'BCDEC-LICENSE-SOURCE')
 shutil.copy2(reader/'README.md',notices/'SHA256-PUBLIC-DOMAIN')
+shutil.copy2(ROOT/'docs/QRCODE-MIT.txt',notices/'QR-CODE-GENERATOR-LICENSE')
+shutil.copy2(ROOT/'trofy/assets/Noto-CJK-OFL.txt',notices/'Noto-CJK-OFL')
+shutil.copy2(ROOT/'trofy/assets/cjk-fonts.json',notices/'Noto-CJK-PROVENANCE.json')
+shutil.copy2(ROOT/'vendor/trofy-mbedtls/LICENSE',notices/'MBEDTLS-LICENSE')
+(notices/'MOZILLA-CA-LICENSE').write_text('Mozilla CA Root Certificate bundle (cacert-2026-11-05.pem) via https://curl.se/docs/caextract.html is subject to the Mozilla Public License 2.0 (MPL-2.0).\n')
 for dependency in ('react','react-dom','scheduler'):
     shutil.copy2(ROOT/'node_modules'/dependency/'LICENSE',notices/(dependency.upper()+'-LICENSE'))
 (notices/'SQLITE-PUBLIC-DOMAIN').write_text('SQLite 3.54.0 is public domain: https://sqlite.org/copyright.html\n')
@@ -267,10 +348,13 @@ for source in sources:
         raise RuntimeError('Owned-store write bypass escaped its reviewed module: '+str(source))
 if source_inventory()!=source_inputs:
     raise RuntimeError('Trofy sources changed during compilation; rebuild from a stable source snapshot')
-receipt={'app':'Trofy','version':version,'hardware_tested':False,'initial_test_reference_firmware':'13.60','hardware_validated_firmwares':[],'firmware_policy':'capability-and-format-based; no exact-version gate','loader_target':'ShadowMountPlus + kstuff Lite','native_capabilities':['current-user-name','graphics','controller','app-exit','bounded-read-only-local-data'],'managed_heap_limit_MiB':320,'managed_heap_fallbacks_MiB':[256,192],'quickjs_limit_MiB':24,'statistics_collector':'bounded startup index + on-demand foreground metadata; hardware untested','network':False,'files':{str(p.relative_to(package)):common.digest(p) for p in sorted(package.rglob('*')) if p.is_file()},'app_sources':source_inputs,'dependencies':common.LOCK,'reader_dependencies':reader_lock}
+receipt={'app':'Trofy','version':version,'hardware_tested':False,'initial_test_reference_firmware':'13.60','hardware_validated_firmwares':[],'firmware_policy':'capability-and-format-based; no exact-version gate','loader_target':'ShadowMountPlus + kstuff Lite','native_capabilities':['current-user-name','graphics','controller','app-exit','bounded-read-only-local-data'],'managed_heap_limit_MiB':512,'managed_heap_fallbacks_MiB':[320,256,192],'quickjs_limit_MiB':24,'statistics_collector':'bounded startup index + on-demand foreground metadata; hardware untested','network':False,'files':{str(p.relative_to(package)):common.digest(p) for p in sorted(package.rglob('*')) if p.is_file()},'app_sources':source_inputs,'dependencies':common.LOCK,'reader_dependencies':reader_lock}
 receipt['original_images']={'strategy':'native-resolution on demand; one retained home hero','pixel_cache_MiB':192,'pixel_cache_fallbacks_MiB':[128,96],'transport_budget_MiB':96,'asset_slots':192,'peek_cached_sources':True,'bounded_cover_prefetch':True,'small_image_batch':4,'metadata_cache_MiB_estimate':2,'decoder_quota_MiB':80,'video_playback':False,'input_limits':{'source_MiB':16,'pixels':8388608},'dependencies':json.loads((ROOT/'scripts/image-dependencies.json').read_text())}
 receipt['local_reader']={'enabled':True,'destination':'127.0.0.1:9021','uses_existing_loader':True,'one_shot':True,'sdk_process_permissions_changed':True,'trofy_app_permissions_changed':False,'payload_sha256':common.digest(payload),'payload_bytes':len(raw_payload),'main_expiry_seconds':5,'sdk_review':payload_review} if args.local_reader else {'enabled':False,'reason':'Not requested for this build'}
-receipt['loader_loopback_ipc']=args.local_reader
+receipt['updater']={'enabled':args.local_reader,'on_demand_only':True,'https_only':True,'tls_stack':'mbedtls-3.6.4+mozilla-cacert','payload_sha256':common.digest(updater_payload),'payload_bytes':len(raw_updater),'dependencies':updater_lock['mbedtls']['version'],'cacert_version':updater_lock['cacert']['version'],'sdk_review':updater_review} if args.local_reader else {'enabled':False,'reason':'Not requested for this build'}
+receipt['web']={'enabled_in_build':args.local_reader,'browser_diagnostics_default':args.web_diagnostics,'port':9111,'automatic':True,'persisted_per_profile':True,'catalog':'last saved foreground snapshot','read_only':True,'hardware_tested':False}
+receipt['web'].update(protocol_revision=8,session_idle_seconds=7200,catalog_cache='own-index revision + ETag',image_cache_MiB=16,image_cache_entries=128,image_workers=2,image_worker_stack_KiB=1024,photo_download='direct authenticated attachment in original format',browser_catalog_refresh='on page load',browser_request_timeout_seconds=10,player_wait_timeout_seconds=15,browser_diagnostic_event_limit=200)
+receipt['network']=args.local_reader
 receipt['owned_store']={'enabled':args.local_reader,'mode':'descriptor-confined-one-shot-helper' if args.local_reader else 'session-only','root':'/data/trofy','profile_quota_MiB':256,'cover_quota_MiB':248,'index_limit_MiB':4,'preferences_limit_bytes':4096,'preference_debounce_ms':350,'bounded_transport_retries':2,'sdk_error_adapter':'carry-to-errno; payload owned-store only','native_title_filesystem':False,'fallback':'session RAM','sources_read_only':True,'permission_changes':False}
 receipt['hidden_games']={'button':'square','restore':'settings','preferences_only':True,'limit':200,'source_deletion':False}
 receipt['ui_feedback']={'sounds':5,'haptics':5,'max_weak_motor':0.10,'strong_motor':0,'optional_cover_light':True,'hardware_tested':False}

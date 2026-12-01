@@ -118,6 +118,21 @@ def main(binary):
         updated=run();played=next(g for g in updated['games'] if g['id']=='PPSA00001');assert played['minutes']==3
         (root/'cache/index.json').write_text(json.dumps({**updated,'cacheProfile':1}))
         again=run();assert next(g for g in again['games'] if g['id']=='PPSA00001')['minutes']==3
+        # Failed TROPHY.UCP validation on the first game must clear detailLoaded so retries are not blocked.
+        (root/'cache/index.json').unlink()
+        (confdir/'TROPHY.UCP').write_bytes(b'bad')
+        failed_ucp=run()
+        g1=next(g for g in failed_ucp['games'] if g['id']=='PPSA00001')
+        assert g1['detailLoaded'] is False and g1['total']==0 and failed_ucp['partial'] is True
+        (confdir/'TROPHY.UCP').write_bytes(original_ucp)
+        # Summary-only cache (detailLoaded=False) still reuses counters when sourceRevision matches.
+        fresh=run()
+        summary_cache={**fresh,'cacheProfile':1,'games':[{**g,'detailLoaded':False,'earned':2,'total':5,'trophiesKnown':True} if g['id']=='PPSA00003' else g for g in fresh['games']]}
+        (root/'cache/index.json').write_text(json.dumps(summary_cache))
+        reused=run()
+        g3=next(g for g in reused['games'] if g['id']=='PPSA00003')
+        assert g3['detailLoaded'] is False and g3['earned']==2 and g3['total']==5
+        (root/'cache/index.json').unlink()
         with tempfile.TemporaryDirectory() as absent:
             empty = json.loads(subprocess.check_output([str(binary), absent, "00000001"], timeout=10))
             assert empty["mode"] == "unavailable" and empty["games"] == []

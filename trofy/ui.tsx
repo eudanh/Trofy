@@ -1,9 +1,13 @@
 import {displayText} from "./display-text";
 import {translate as tr,captureTitle} from "./i18n";
 import {useExperience} from "./experience";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { View, Text, Image, Svg, Path, Circle } from "@ps5-react/core";
 import F from "./assets/Inter-Regular.ttf";
+import KoreanFont from "./assets/TrofyCJKkr.ttf";
+import ChineseFont from "./assets/TrofyCJKsc.ttf";
+import JapaneseFont from "./assets/TrofyCJKjp.ttf";
+import {language} from "./i18n";
 import { useOriginalArt, useOriginalArtState } from "./original-art";
 import { art } from "./art";
 import { perimeterPath } from "./visual-geometry";
@@ -72,6 +76,8 @@ const paths: Record<string, string> = {
   close: "m6 6 12 12M6 18 18 6",
   left: "m15 5-7 7 7 7",
   right: "m9 5 7 7-7 7",
+  download: "M12 4v11m0 0-4-4m4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
 };
 export function Icon({
   name,
@@ -129,19 +135,23 @@ export function Label({
 }) {
   const value=Array.isArray(children)&&children.every(v=>typeof v==="string"||typeof v==="number")?children.join(""):children;
   useExperience(); // Re-render even memoized page labels when language changes.
+  const text=typeof value==="string"?displayText(translate?tr(value):value):Array.isArray(value)?value.map(v=>typeof v==="string"?displayText(translate?tr(v):v):v):value;
+  const content=typeof text==="string"?text:Array.isArray(text)?text.filter(v=>typeof v==="string").join(""):"";
+  const locale=language();
+  const family=/[\uac00-\ud7af]/.test(content)?KoreanFont:/[\u3040-\u30ff]/.test(content)?JapaneseFont:/[\u3400-\u9fff]/.test(content)?(locale==="ja"?JapaneseFont:locale==="ko"?KoreanFont:ChineseFont):F;
   return (
     <Text
       numberOfLines={lines}
       style={{
-        fontFamily: F,
+        fontFamily: family,
         fontSize: size,
-        lineHeight: size * 1.4,
+        lineHeight: family===F?size*1.4:Math.ceil(size*1.6),
         fontWeight: bold ? "700" : "400",
         color,
         ...style,
       }}
     >
-      {typeof value==="string"?displayText(translate?tr(value):value):Array.isArray(value)?value.map(v=>typeof v==="string"?displayText(translate?tr(v):v):v):value}
+      {text}
     </Text>
   );
 }
@@ -588,9 +598,45 @@ export function GameBackdrop({ game, p, cachedSource }: { game: Game; p: Colors;
     <Box w={1600} h={900} c={p.bg === palettes.blue.bg ? "#F4F6F8E8" : "#000000EB"} />
   </Box>;
 }
+export function MediaBackdrop({ memory }: { memory: Memory }) {
+  const kind = memory.kind === "video" ? "mediaThumb" : "photo";
+  const original = useOriginalArtState(kind, memory.id, !memory.artKey);
+  const thumbSource = !memory.artKey && kind === "photo" ? (() => {
+    try { return globalThis.__trofyArtwork?.peek?.("mediaThumb", memory.id)?.source; } catch { return undefined; }
+  })() : undefined;
+  const source = original.source ?? thumbSource ?? art[memory.artKey as keyof typeof art];
+  const [blurred, setBlurred] = useState<string | undefined>(() => {
+    try {
+      return globalThis.__trofyArtwork?.blurAsset?.(kind, memory.id)
+        ?? (kind === "photo" ? globalThis.__trofyArtwork?.blurAsset?.("mediaThumb", memory.id) : null)
+        ?? undefined;
+    } catch { return undefined; }
+  });
+  useEffect(() => {
+    try {
+      const next = (original.source ? globalThis.__trofyArtwork?.blurAsset?.(kind, memory.id) : null)
+        ?? (kind === "photo" ? globalThis.__trofyArtwork?.blurAsset?.("mediaThumb", memory.id) : null)
+        ?? undefined;
+      if (next) setBlurred(next);
+    } catch {}
+  }, [kind, memory.id, original.source]);
+  useEffect(() => () => { try { globalThis.__trofyArtwork?.clearBackdrop?.(); } catch {} }, []);
+  return (
+    <Box w={1600} h={900} c="#0A0D12">
+      {blurred ? <Image source={blurred} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: 1600, height: 900 }} />
+        : source && typeof window !== "undefined" ? <Image source={source} resizeMode="cover" style={{ position: "absolute", left: -40, top: -40, width: 1680, height: 980, filter: "blur(32px)" } as any} />
+        : null}
+      <Box w={1600} h={900} c="#0A0D12B8" />
+    </Box>
+  );
+}
 export function MemoryImage({ memory, width, height }: { memory: Memory; width: number; height: number }) {
-  const original = useOriginalArtState(memory.kind === "video" ? "mediaThumb" : "photo", memory.id, !memory.artKey);
-  const source = original.source ?? art[memory.artKey as keyof typeof art];
+  const kind = memory.kind === "video" ? "mediaThumb" : "photo";
+  const original = useOriginalArtState(kind, memory.id, !memory.artKey);
+  const thumbFallback = !original.source && !memory.artKey && kind === "photo" ? (() => {
+    try { return globalThis.__trofyArtwork?.peek?.("mediaThumb", memory.id)?.source; } catch { return undefined; }
+  })() : undefined;
+  const source = original.source ?? thumbFallback ?? art[memory.artKey as keyof typeof art];
   return source ? <Image source={source} resizeMode="contain" style={{ width, height }} />
     : <View style={{ width, height, alignItems: "center", justifyContent: "center", gap: 18 }}><Icon name="image" size={64} color="#B7C9DD" /><Label size={22} color="#B7C9DD">{original.pending ? "Carregando imagem" : "Imagem indisponível nesta leitura"}</Label><Label size={17} color="#B7C9DD">{original.error ?? ""}</Label></View>;
 }

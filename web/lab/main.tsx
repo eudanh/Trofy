@@ -12,7 +12,7 @@ import "../browser-feedback";
 import {demoSnapshot} from "../../trofy/startup";
 import type {Snapshot} from "../../trofy/startup";
 const privateFixtures=import.meta.glob("./fixtures/square-collection.json",{eager:true,query:"?raw",import:"default"}) as Record<string,string>;
-if(new URLSearchParams(location.search).get("preview")==="readme")useReadmePreview(true);
+if(new URLSearchParams(location.search).get("preview")==="readme")useReadmePreview();
 
 // Offline fixture supplied by the user. Only this PC study uses it.
 if (new URLSearchParams(location.search).get("library") === "squares" && privateFixtures["./fixtures/square-collection.json"]) {

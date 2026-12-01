@@ -1,16 +1,13 @@
 import {SelectionRail,Slide} from "./selection";
-import {FocusScope,Image,Path,Svg,View,useFocus} from "@ps5-react/core";
+import {FocusScope,View,useFocus} from "@ps5-react/core";
 import {useState} from "react";
 import type {Game} from "../../../trofy/model";
 import {Artwork,Box,Button,Icon,Label,Panel} from "../../../trofy/ui";
 import type {Colors} from "../../../trofy/ui";
 import {useExperience} from "../../../trofy/experience";
 import type {LanguagePreference} from "../../../trofy/i18n";
-import telegramQr from "../../../trofy/assets/telegram-trofyapp.png";
-import githubQr from "../../../trofy/assets/github-trofy.png";
-import config from "../../../trofy/app.json";
-const appVersion=config.version.split(".").map(Number).join(".");
-const sections=[["language","Idioma","settings"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","bookmark"],["telegram","Telegram","bookmark"],["github","GitHub","bookmark"]] as const;
+import {WebSettings} from "../../../trofy/web-settings";
+const sections=[["language","Idioma","settings"],["web","Acesso web","network"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","bookmark"]] as const;
 
 export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void;games?:Game[]}){
  const {preferences,update,stored,saving}=useExperience();
@@ -22,15 +19,12 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
  const page=Math.min(hiddenPage,count-1),shown=hidden.slice(page*4,page*4+4);
  const restoreKey=(id:string)=>`restore-${id}`;
  const hiddenPager=page>0?"settings-hidden-previous":count>1?"settings-hidden-next":undefined;
- const right={language:`settings-language-${preferences.language}`,controller:"settings-vibration",interface:"settings-reduced-motion",hidden:shown[0]?`restore-${shown[0]}`:"settings-hidden",telegram:"settings-telegram",github:"settings-github"};
+ const right={language:`settings-language-${preferences.language}`,web:"settings-web-refresh",controller:"settings-vibration",interface:"settings-reduced-motion",hidden:shown[0]?`restore-${shown[0]}`:"settings-hidden"};
  return <FocusScope onBack={()=>{
   if(!focusedKey||sections.some(([id])=>focusedKey===`settings-${id}`)||focusedKey==="settings-diagnostics")return false;
   return focus(`settings-${section}`);
  }}>
-  <View style={{flexDirection:"row",alignItems:"center",gap:12}}>
   <Label size={32} bold color={p.ink}>Configurações</Label>
-    <Label size={16} color={p.muted} translate={false}>v{appVersion}</Label>
-  </View>
   <Panel y={60} w={268} h={585} p={p}>
    <Box x={14} y={14} w={240}>
     <SelectionRail p={p} vertical height={62} selected={"settings-"+section} choices={sections.map(([id,title,icon],index)=>({
@@ -38,13 +32,13 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
       navigation:{nextFocusLeft:"settings-"+id,nextFocusRight:right[id],nextFocusDown:index+1<sections.length?"settings-"+sections[index+1][0]:"settings-diagnostics"},
       render:(ink,active)=><View style={{width:216,flexDirection:"row",alignItems:"center",gap:10}}>
        <Icon name={icon} color={active?"#FFFFFF":p.muted}/><Label size={19} bold={active} color={ink} style={{flex:1}}>{title}</Label>
-       {active&&id!=="telegram"&&id!=="github"?<Icon name="right" size={16} color={ink}/>:null}
+       {active?<Icon name="right" size={16} color={ink}/>:null}
       </View>
     }))}/>
    </Box>
    <Box x={14} y={506} w={240}>
     <Button p={p} focusKey="settings-diagnostics" label="Diagnóstico de leitura" onPress={diagnostics}
-     nextFocusUp="settings-github" nextFocusLeft="settings-diagnostics" nextFocusDown="settings-diagnostics" nextFocusRight="settings-diagnostics" style={{height:61}}>
+     nextFocusUp="settings-hidden" nextFocusLeft="settings-diagnostics" nextFocusDown="settings-diagnostics" nextFocusRight="settings-diagnostics" style={{height:61}}>
      <Icon name="activity" color={p.muted}/><Label size={17} color={p.ink}>Diagnóstico de leitura</Label>
     </Button>
    </Box>
@@ -65,6 +59,7 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
    </View>
    <Label size={14} color={p.muted} style={{marginTop:26}}>{saving?"Salvando alterações...":stored?"Alterações salvas nesta instalação":"Alterações apenas nesta sessão"}</Label>
   </Box></Panel>}
+  {section==="web"&&<WebSettings p={p}/>}
   {section==="controller"&&<Panel w={998} h={585} p={p}>
    <Box x={26} y={24} w={946}>
     <Label size={27} bold color={p.ink}>Controle</Label>
@@ -89,46 +84,6 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
       enabled={!preferences.motion} change={()=>update({motion:!preferences.motion})} section="interface"/>
     </View>
    </Box>
-  </Panel>}
-  {section==="telegram"&&<Panel w={998} h={585} p={p}>
-   <Box x={26} y={23} w={946}><Label size={30} bold color={p.ink}>Telegram</Label></Box>
-   <Panel x={24} y={77} w={414} h={484} p={p}>
-    <Box x={24} y={30} w={366}>
-     <View style={{width:52,height:52,backgroundColor:p.soft,borderRadius:12,alignItems:"center",justifyContent:"center"}}>
-      <Icon name="activity" size={25} color={p.accent}/>
-     </View>
-     <Label size={25} bold color={p.ink} style={{marginTop:22}}>Canal oficial do Trofy</Label>
-     <Label size={18} color={p.muted} style={{lineHeight:28,marginTop:12}}>Acompanhe novas versões, correções e novidades do projeto.</Label>
-     <Box y={237} w={366} h={1} c={p.line}/>
-     <Box y={264} w={366}>
-      <Label size={17} bold color={p.ink}>Como entrar</Label>
-      <Label size={16} color={p.muted} style={{lineHeight:24,marginTop:8}}>Aponte a câmera do celular para o QR Code ou busque pelo nome de usuário no Telegram.</Label>
-     </Box>
-    </Box>
-   </Panel>
-   <Panel x={454} y={77} w={520} h={484} p={p}>
-    <Box x={22} y={16} w={476}><Label size={20} bold color={p.ink} style={{textAlign:"center"}}>Acesso pelo celular</Label></Box>
-    <Box x={75} y={54} w={370} h={370} c="#FFFFFF" style={{borderRadius:14,overflow:"hidden"}}>
-     <Image source={telegramQr} resizeMode="contain" style={{width:370,height:370}}/>
-    </Box>
-    <Box x={22} y={434} w={476}><Label translate={false} size={24} bold color={p.accent} style={{textAlign:"center"}}>@TrofyApp</Label></Box>
-   </Panel>
-  </Panel>}
-  {section==="github"&&<Panel w={998} h={585} p={p}>
-   <Box x={26} y={23} w={946}><Label size={30} bold color={p.ink}>GitHub</Label></Box>
-   <Panel x={24} y={77} w={414} h={484} p={p}>
-    <Box x={24} y={30} w={366}>
-     <Label size={25} bold color={p.ink}>Trofy no GitHub</Label>
-     <Label size={18} color={p.muted} style={{lineHeight:28,marginTop:12}}>Encontre o código-fonte, baixe novas versões e relate problemas.</Label>
-    </Box>
-   </Panel>
-   <Panel x={454} y={77} w={520} h={484} p={p}>
-    <Box x={22} y={16} w={476}><Label size={20} bold color={p.ink} style={{textAlign:"center"}}>Escaneie para abrir</Label></Box>
-    <Box x={75} y={54} w={370} h={370} c="#FFFFFF" style={{borderRadius:14,overflow:"hidden"}}>
-     <Image source={githubQr} resizeMode="contain" style={{width:370,height:370}}/>
-    </Box>
-    <Box x={22} y={434} w={476}><Label translate={false} size={19} bold color={p.accent} style={{textAlign:"center"}}>github.com/eudanh/Trofy</Label></Box>
-   </Panel>
   </Panel>}
   {section==="hidden"&&<Panel w={998} h={585} p={p}>
    <Box x={24} y={22} w={950}>
@@ -160,13 +115,6 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
    </View></Box>:null}
   </Panel>}
   </Box>
-     <Box x={292} y={651} w={998}>
-      <View style={{flexDirection:"row",alignItems:"center",justifyContent:"flex-end",gap:5}}>
-       <Label size={16} color={p.muted}>Desenvolvido com</Label>
-       <Svg width={16} height={16} viewBox="0 0 24 24"><Path d="M12 21 3.8 13A5 5 0 0 1 12 7.5 5 5 0 0 1 20.2 13Z" fill="#F5B92E"/></Svg>
-       <Label size={16} color={p.muted}>por eudanh</Label>
-      </View>
-     </Box>
  </FocusScope>;
 }
 

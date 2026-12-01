@@ -1,4 +1,5 @@
 #pragma once
+bool trofy_take_text_repaint();
 #include "quickjs.h"
 namespace hui::ps5 { class Pad; }
 void trofy_feedback_start(hui::ps5::Pad*);

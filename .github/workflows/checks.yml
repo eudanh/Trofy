@@ -24,6 +24,7 @@ jobs:
           cache: npm
       - run: python3 scripts/audit-public-source.py
       - run: python3 -m unittest discover -s tests -p test_public_source_policy.py
+      - run: python3 -m unittest discover -s tests -p test_payload_audit.py
       - run: python3 -m unittest discover -s tests -p test_framework_source.py
       - run: python3 -m unittest discover -s tests -p test_build_inputs.py
       - run: python3 -m unittest discover -s tests -p test_presentation_assets.py
@@ -53,17 +54,10 @@ jobs:
       - run: python3 scripts/test-persistence.py
       - run: python3 scripts/test-json-numbers.py
       - run: python3 scripts/test-reader-native.py
-      - run: npm ci --omit=dev --no-audit --no-fund
       - run: python3 scripts/build-ps5.py --local-reader
       - run: python3 scripts/test-runtime-shims.py
       - run: python3 scripts/test-ui-runtime.py --bundle output/native-build/generated/app.bundle.js
       - run: python3 scripts/verify-candidate.py
-      - name: Name the download Trofy.exfat
-        working-directory: dist/ps5
-        run: |
-          sha256sum -c SHA256SUMS
-          mv -- Trofy-PPSA*-*.exfat Trofy.exfat
-          sha256sum Trofy.exfat > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: trofy-candidate

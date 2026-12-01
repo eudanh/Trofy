@@ -63,14 +63,11 @@ export default function App() {
 }
 function TrofyApp() {
   const {focus,focusedKey}=useFocus();
-  const detailTabs=["Resumo","Troféus","Memórias"] as const;
-  const [memoryEntry,setMemoryEntry]=useState<string|null>(null);
   const pendingHeaderFocus=useRef<string|null>(null);
   const {preferences,update}=useExperience();
   const theme=preferences.theme;
   const momentLimit=preferences.momentLimit;
   const localSnapshot = useRef<Snapshot>(emptySnapshot);
-  const [photoVisible,setPhotoVisible]=useState(false);
   const [libraryPage, setLibraryPage] = useState(0);
   const [homeMomentPage, setHomeMomentPage] = useState(0);
   const [page, setPage] = useState<Page>("home"),
@@ -89,12 +86,9 @@ function TrofyApp() {
     [detailTab, setDetailTab] = useState("Resumo");
   const snapshot=visibleCollection(rawSnapshot,preferences.hiddenGames);
   const p = palettes[theme];
-  useEffect(()=>{
-    if(pendingHeaderFocus.current){focus(pendingHeaderFocus.current);pendingHeaderFocus.current=null;}
-  },[page,keyboard,selected?.id,detailTab,focus]);
   useLayoutEffect(()=>{
-    if(splashExit)focus("nav-home");
-  },[splashExit,focus]);
+    if(pendingHeaderFocus.current){focus(pendingHeaderFocus.current);pendingHeaderFocus.current=null;}
+  },[page,keyboard,focus]);
   useNavigationEvents(event=>{
     if(!keyboard&&!opening&&event.type==="move"&&focusedKey?.startsWith("nav-"))playTone(preferences.sound);
   });
@@ -144,11 +138,6 @@ function TrofyApp() {
   }, []);
   function go(next: Page) {
     if(next!==page)playSectionTone(preferences.sound);
-    if(next==="trophies"&&next!==page){
-      setTrophyFilter("Todas");
-      setTrophyGame("all");
-      pendingHeaderFocus.current="trophy-filter-Todas";
-    }
     setPage(next);
     setSelected(null);
     setImage(null);
@@ -156,18 +145,10 @@ function TrofyApp() {
     setTrophyPage(0);
     setKeyboard(false);
   }
-  function changeDetail(tab:string) {
-    const key="detail-"+tab;
-    if(tab===detailTab){focus(key);return;}
-    pendingHeaderFocus.current=key;
-    setDetailTab(tab);
-    setTrophyPage(0);
-  }
-  function open(g: Game, tab:string="Resumo") {
+  function open(g: Game) {
     playTone(cue.record);
-    pendingHeaderFocus.current="detail-"+tab;
     setSelected(g);
-    setDetailTab(tab);
+    setDetailTab("Resumo");
     setTrophyPage(0);
   }
   function search() {
@@ -200,13 +181,6 @@ function TrofyApp() {
       setSelected(null);
       return true;
     }
-    if (page === "games" && query) {
-      setQuery("");
-      setGameFilter(false);
-      setLibraryPage(0);
-      focus("library-all");
-      return true;
-    }
     if (page !== "home") {
       go(page === "diagnostics" ? "settings" : "home");
       return true;
@@ -218,16 +192,21 @@ function TrofyApp() {
     if(action==="touchpad"){go("settings");return true;}
     if (action !== "l1" && action !== "r1") return false;
     if (selected) {
+      const detailTabs = ["Resumo", "Troféus", "Memórias"];
       playTone(preferences.sound);
-      const current=detailTabs.findIndex(tab=>tab===detailTab);
-      changeDetail(detailTabs[(current+(action==="r1"?1:2))%detailTabs.length]);
+      setDetailTab(
+        detailTabs[
+          (detailTabs.indexOf(detailTab) + (action === "r1" ? 1 : 2)) % 3
+        ],
+      );
+      setTrophyPage(0);
     } else {
       const focusedTab=nav.findIndex(n=>focusedKey===`nav-${n.id}`);
       const currentTab=nav.findIndex(n=>n.id===page);
       if(currentTab<0)return true;
       const i=focusedKey==="nav-search"?nav.length:focusedTab>=0?focusedTab:currentTab;
-      const next=i+(action==="r1"?1:-1);
-      if(next<0||next>nav.length)return true;
+      const total=nav.length+1;
+      const next=(i+(action==="r1"?1:total-1))%total;
       if(next===nav.length){if(focus("nav-search"))playTone(preferences.sound);}
       else goToTab(nav[next].id);
     }
@@ -270,7 +249,7 @@ function TrofyApp() {
               gap: 16,
             }}
           >
-            <Button p={p} focusKey="detail-back" nextFocusDown={"detail-"+detailTab} onPress={() => setSelected(null)}>
+            <Button p={p} onPress={() => setSelected(null)}>
               <Icon name="back" color={p.accent} />
               <Label color={p.accent}>Voltar</Label>
             </Button>
@@ -279,19 +258,17 @@ function TrofyApp() {
             </Label>
           </View>
           <Box y={56} w={500}>
-            <SelectionRail p={p} selected={"detail-"+detailTab} showConfirmed choices={detailTabs.map(tab=>({
-              id:"detail-"+tab,label:tab,width:138,activate:()=>changeDetail(tab),
-              navigation:{nextFocusUp:"detail-back",nextFocusDown:tab!==detailTab?"detail-"+tab:
-                tab==="Resumo"?"detail-summary-content":tab==="Troféus"?(selected.total||snapshot.trophies.some(t=>t.gameId===selected.id)?"trophy-filter-"+trophyFilter:"detail-Troféus"):memoryEntry??"detail-Memórias"}
+            <SelectionRail p={p} selected={"detail-"+detailTab} choices={["Resumo","Troféus","Memórias"].map(tab=>({
+              id:"detail-"+tab,label:tab,width:138,activate:()=>{setDetailTab(tab);setTrophyPage(0);}
             }))}/>
           </Box>
           <Box y={110} w={1290}>
             {detailTab === "Resumo" ? (
-              <GameSummary {...props} game={selected} setTab={changeDetail} />
+              <GameSummary {...props} game={selected} setTab={setDetailTab} />
             ) : detailTab === "Troféus" ? (
               <Trophies {...trophyProps} game={selected} />
             ) : (
-              <Gallery {...props} game={selected} onDetailEntry={setMemoryEntry} />
+              <Gallery {...props} game={selected} />
             )}
           </Box>
         </>
@@ -356,14 +333,14 @@ function TrofyApp() {
         <ArtworkActivity active={!image&&!trophy}>
         {selected ? <GameBackdrop key={`backdrop-${selected.id}`} game={selected} p={p} cachedSource={selected.id === snapshot.games[0]?.id && homeArt.wallpaper ? homeArt.source : undefined} /> : null}
         <FocusScope key={`${page}:${selected?.id ?? "overview"}`} autoFocus={!carousel}>
-          {page === "diagnostics" ? content() : carousel ? <LibraryCarousel {...props} onPhotoVisibilityChange={setPhotoVisible} index={libraryPage} setIndex={setLibraryPage} filter={gameFilter} setFilter={setGameFilter} query={query} clearQuery={()=>setQuery("")} search={search} openTrophies={g=>open(g,"Troféus")}/> : albumGallery?<AlbumGallery {...props} search={search}/>: page === "home" && !selected ? <Home {...props} /> : <>
+          {page === "diagnostics" ? content() : carousel ? <LibraryCarousel {...props} index={libraryPage} setIndex={setLibraryPage} filter={gameFilter} setFilter={setGameFilter} query={query} search={search} openTrophies={g=>{open(g);setDetailTab("Troféus");}}/> : albumGallery?<AlbumGallery {...props} search={search}/>: page === "home" && !selected ? <Home {...props} /> : <>
             {!selected&&page!=="settings"&&page!=="stats"&&<Box x={155} y={108} w={1290}><CollectionMetrics s={snapshot} p={p} width={1290} /></Box>}
             <Box x={155} y={page==="settings"?110:selected||page==="stats"?128:190} w={1290} h={658}>{content()}</Box>
           </>}
-          {page!=="diagnostics"&&!carousel&&!albumGallery ? <ConsoleHeader p={p} s={snapshot} page={page} home={page === "home" && !selected} go={go} search={search} trophyFilter={trophyFilter} /> : null}
+          {page!=="diagnostics"&&!carousel&&!albumGallery ? <ConsoleHeader p={p} s={snapshot} page={page} home={page === "home" && !selected} go={go} search={search} trophyGame={trophyGame} /> : null}
         </FocusScope>
         </ArtworkActivity>
-        {page!=="diagnostics"&&!photoVisible?<HeaderUnderline p={p} page={page} home={page==="home"&&!selected} focusedKey={focusedKey}/>:null}
+        {page!=="diagnostics"?<HeaderUnderline p={p} page={page} home={page==="home"&&!selected} focusedKey={focusedKey}/>:null}
         {page!=="diagnostics"&&!carousel?<Footer background={p.bg} right={snapshot.mode==="demo"?<Label size={12} color={p.muted}>Demonstração · Dados ilustrativos</Label>:undefined}>
           <ControlHint control="X" label={focusedKey?.startsWith("nav-")?"Selecionar":focusedKey?.startsWith("memory-")?"Abrir prévia":focusedKey?.startsWith("trophy-card-")?"Ver conquista":page==="home"||page==="activity"||page==="stats"?"Abrir registro":"Selecionar"} color={p.muted}/>
           {page!=="home"||selected?<ControlHint control="○" label="Voltar" color={p.muted}/>:null}
@@ -371,7 +348,7 @@ function TrofyApp() {
           <ControlHint control="options" label="Sair" color={p.muted}/>
         </Footer>:null}
         {keyboard?<SearchKeyboard p={p} initial={query} submit={text=>{closeSearch();setQuery(text);go("games");}} close={closeSearch}
-          shoulder={action=>{if(action==="l1"){closeSearch();goToTab("stats");}}}/>:null}
+          shoulder={action=>{closeSearch();goToTab(action==="r1"?"home":"stats");}}/>:null}
         {trophy ? <TrophyDetail trophy={trophy} snapshot={snapshot} p={p} show={setImage} close={() => setTrophy(null)} /> : null}
         {image ? (
           <Box w={1600} h={900} c="#0D1725" style={{ zIndex: 12 }}>
@@ -406,7 +383,7 @@ function TrofyApp() {
               <Box x={110} y={112}>
                 <MemoryImage memory={image} width={1380} height={665} />
               </Box>
-              {image.kind === "video" ? <Box x={110} y={780} w={1380}><Label size={19} color="#B7C9DD">Prévia do clipe</Label></Box> : null}
+              {image.kind === "video" ? <Box x={110} y={780} w={1380}><Label size={19} color="#B7C9DD">Prévia do clipe · Veja o vídeo no Trofy Web.</Label></Box> : null}
               <Box x={110} y={825} w={1380}>
                 <View
                   style={{
@@ -418,7 +395,7 @@ function TrofyApp() {
                     {playedDate(image.date)} · {image.artKey ? "Imagem ilustrativa" : image.kind === "video" ? "Prévia de vídeo local" : "Captura local"}
                   </Label>
                   <Label color="#B7C9DD" size={18}>
-                    ○ Voltar
+                    O Voltar
                   </Label>
                 </View>
               </Box>

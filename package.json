@@ -1,12 +1,14 @@
 {
   "name": "trofy",
-  "version": "0.3.42",
+  "version": "0.3.46",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "preview:lab": "vite --host 127.0.0.1 --port 5174 --strictPort --open /web-lab.html",
+    "preview:web-pairing": "node web/lab/trofy-web/mock-server.mjs",
+    "test:web-pairing": "node --test tests/trofy-web-mock.test.mjs",
     "build:lab": "tsc --noEmit && vite build --config vite.lab.config.ts",
     "serve:lab": "vite preview --config vite.lab.config.ts --host 127.0.0.1 --port 5174 --strictPort --open /web-lab.html",
     "build": "tsc --noEmit && vite build",
@@ -14,6 +16,7 @@
     "build:ps5": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ps5.ps1"
   },
   "dependencies": {
+    "qrcode-generator": "2.0.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

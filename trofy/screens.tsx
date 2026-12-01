@@ -37,7 +37,8 @@ export interface ScreenProps {
   s: Snapshot;
   go: (page: Page) => void;
   open: (game: Game) => void;
-  show: (memory: Memory) => void;
+  show: (memory: Memory, list?: Memory[]) => void;
+  updateAvailable?: boolean;
   inspect: (trophy: Trophy) => void;
   demo: () => void;
   momentLimit?: number;
@@ -402,7 +403,7 @@ function LocalGallery({p,s,game,show,onAlbums,onDetailEntry}: ScreenProps & {gam
       <Label size={14} color={p.muted}>L2 / R2 · Páginas</Label>
     </View>
     <View style={{flexDirection:"row",flexWrap:"wrap",gap:18,marginTop:12}}>
-      {list.map(m=><MemoryTile key={m.id} memory={m} p={p} width={635} height={260} onPress={()=>show(m)} navigation={onDetailEntry?{nextFocusUp:"detail-Memórias",nextFocusDown:canPrevious?"detail-memory-prev":canNext?"detail-memory-next":`memory-${m.id}`}:undefined}/>)}
+      {list.map(m=><MemoryTile key={m.id} memory={m} p={p} width={635} height={260} onPress={()=>show(m,list)} navigation={onDetailEntry?{nextFocusUp:"detail-Memórias",nextFocusDown:canPrevious?"detail-memory-prev":canNext?"detail-memory-next":`memory-${m.id}`}:undefined}/>)}
     </View>
     <View style={{flexDirection:"row",gap:20,alignItems:"center",marginTop:12}}>
       <Button p={p} focusKey={onDetailEntry?"detail-memory-prev":undefined} focusable={!onDetailEntry||canPrevious} nextFocusUp={onDetailEntry?firstKey??"detail-Memórias":undefined} onPress={previous}><Icon name="left" color={p.accent}/><Label color={p.accent}>Anterior</Label></Button>
@@ -435,7 +436,7 @@ function RecentGallery({p,s,show}:ScreenProps){
   {s.mode==="live"?s.games.slice(batch*4,batch*4+4).map(g=><RecentMediaSource key={g.id} id={g.id} receive={receive}/>):null}
   <Title p={p}>Sua galeria</Title><Label color={p.muted}>Capturas e clipes recentes · ↓ Navegar · L2 / R2 Rolar</Label>
   <View style={{flexDirection:"row",flexWrap:"wrap",gap:14,marginTop:18}}>
-   {list.map((m,i)=><View key={m.id} onFocus={()=>setOffset(start+i)}><MemoryTile memory={m} onFocus={()=>setOffset(start+i)} p={p} width={422} height={160} onPress={()=>show(m)} navigation={{nextFocusUp:`memory-${m.id}`,nextFocusDown:`memory-${m.id}`,nextFocusLeft:`memory-${list[i%3?i-1:i].id}`,nextFocusRight:`memory-${list[i%3<2&&i+1<list.length?i+1:i].id}`}}/></View>)}
+   {list.map((m,i)=><View key={m.id} onFocus={()=>setOffset(start+i)}><MemoryTile memory={m} onFocus={()=>setOffset(start+i)} p={p} width={422} height={160} onPress={()=>show(m,list)} navigation={{nextFocusUp:`memory-${m.id}`,nextFocusDown:`memory-${m.id}`,nextFocusLeft:`memory-${list[i%3?i-1:i].id}`,nextFocusRight:`memory-${list[i%3<2&&i+1<list.length?i+1:i].id}`}}/></View>)}
   </View>
   {!rows.length?<Label color={p.muted} style={{marginTop:32}}>Nenhuma prévia disponível nesta leitura.</Label>:null}
   <View style={{flexDirection:"row",gap:20,marginTop:12}}><Button p={p} label="Capturas anteriores" onPress={()=>move(-6)}><Label color={p.accent}>Anterior</Label></Button><Button p={p} label="Mais capturas" onPress={()=>move(6)}><Label color={p.accent}>Mais capturas ↓</Label></Button></View>
@@ -468,7 +469,7 @@ function DemoGallery({ p, s, game, show }: ScreenProps & { game?: Game }) {
             p={p}
             width={634}
             height={200}
-            onPress={() => show(m)}
+            onPress={() => show(m, list)}
           />
         ))}
       </View>

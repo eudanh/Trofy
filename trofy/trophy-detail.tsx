@@ -7,7 +7,7 @@ import { Box, Button, Icon, Label, MemoryTile, Panel, TrophyArtwork, tierColor, 
 import type { Colors } from "./ui";
 
 export function TrophyDetail({trophy,snapshot,p,show,close}: {
-  trophy:Trophy; snapshot:Snapshot; p:Colors; show:(memory:Memory)=>void; close:()=>void;
+  trophy:Trophy; snapshot:Snapshot; p:Colors; show:(memory:Memory, list?:Memory[])=>void; close:()=>void;
 }) {
   const {focus}=useFocus();
   const focusPage=useRef(false);
@@ -49,7 +49,7 @@ export function TrophyDetail({trophy,snapshot,p,show,close}: {
         <Box y={325} w={1400}>
         <Label size={25} color={p.ink} bold>Memórias desta conquista</Label>
         <View style={{flexDirection:"row",gap:20,marginTop:16}}>
-          {visible.map(m=><MemoryTile key={m.id} memory={m} p={p} width={330} height={186} onPress={()=>show(m)}/>)}
+          {visible.map(m=><MemoryTile key={m.id} memory={m} p={p} width={330} height={186} onPress={()=>show(m,visible)}/>)}
         </View>
         {!media.length&&(page.value||!trophy.earned||trophy.stateKnown===false||snapshot.mode!=="live")?<Label size={19} color={p.muted} style={{marginTop:24}}>Nenhuma captura acessível vinculada a este troféu.</Label>:null}
         {snapshot.mode==="live"&&trophy.earned&&trophy.stateKnown!==false&&!page.value&&!page.error?<Label size={19} color={p.muted} style={{marginTop:24}}>Carregando memórias da conquista…</Label>:null}

@@ -49,6 +49,52 @@ if(__case==="persistent-settings"){
  };
 }
 globalThis.__ps5ReactNative = { platform: "ps5", language:"pt-BR", exit() {}, pad: { state() { return { connected: true, buttons: 0 }; } } };
+if(__case==="web-settings"){
+ __qa.webStarts=0;
+ globalThis.__trofyFeedback={readPreferences(){return '{"language":"en","web":{"enabled":true,"automatic":true,"pin":"345678"}}';},savePreferences(){return true;},preferencesState(){return 2;},tone(){return false;},pulse(){return false;},light(){return false;}};
+ globalThis.__trofyWeb={start(){__qa.webStarts++;},status(){return 'http://192.168.42.7:9111';},pin(){return '345678';},ticket(){return 'a'.repeat(32);},qrImage(side,modules){__qa.qr={side,modules};return 'pc-qr';}};
+}
+if(__case==="update-ui"){
+ __qa.updateExited=false;
+ __qa.updatePrefs={};
+ globalThis.__ps5ReactNative.exit=()=>{__qa.updateExited=true;};
+ globalThis.__trofyFeedback={readPreferences(){return '{}';},savePreferences(v){__qa.updatePrefs=JSON.parse(v);return true;},preferencesState(){return 2;},tone(){return false;},pulse(){return false;},light(){return false;}};
+ let state={currentVersion:"0.3.46",state:"idle",available:false,latestVersion:"",sha256:"",size:0,bytesLoaded:0,bytesTotal:0,stagedVersion:"",notes:[],error:"",checkedAt:0,installKind:"exfat",targetName:"Trofy.exfat",targetCount:1,writable:true,freeBytes:500000000};
+ let actionRaw="",actionSeq=0,statusSeq=0,dlTicks=0;
+ globalThis.__trofyUpdate={
+  status(){return {busy:false,statusRaw:JSON.stringify(state),statusSeq,actionRaw,actionSeq};},
+  refresh(){
+   if(state.state==="downloading"){
+    dlTicks++;
+    if(dlTicks>=2)state={...state,state:"ready",bytesLoaded:state.size,bytesTotal:state.size,stagedVersion:"0.3.47"};
+    else state={...state,bytesLoaded:Math.floor(state.size/2)};
+    statusSeq++;
+   }
+   return true;
+  },
+  check(){
+   state={...state,state:"idle",available:true,latestVersion:"0.3.47",size:134217728,bytesTotal:134217728,notes:["Correção real no console"],checkedAt:1700000000};
+   statusSeq++;
+   return true;
+  },
+  download(){
+   dlTicks=0;
+   state={...state,state:"downloading",bytesLoaded:0,bytesTotal:state.size};
+   actionRaw='{"started":true}';actionSeq++;
+   return true;
+  },
+  cancel(){
+   state={...state,state:"error",error:"UPDATE:CANCELED"};
+   actionRaw='{"canceling":true}';actionSeq++;
+   return true;
+  },
+  apply(){
+   state={...state,state:"applying"};
+   actionRaw='{"applying":true}';actionSeq++;
+   return true;
+  }
+ };
+}
 if(__case.startsWith('locale-')){
  const locales={'locale-en':'ar','locale-es':'es-MX','locale-fr':'fr-CA'};
  if(__case==='locale-missing')delete globalThis.__ps5ReactNative.language;
@@ -146,4 +192,8 @@ globalThis.__trofyCollection = {
     return value;
   }
 };
+if (typeof __refreshText === "function") {
+ globalThis.__trofyFeedback ??= {readPreferences(){return "";},savePreferences(){return false;},tone(){return false;},pulse(){return false;},light(){return false;}};
+ globalThis.__trofyFeedback.refreshText=()=>{__qa.repaints=(__qa.repaints??0)+1;__refreshText();};
+}
 

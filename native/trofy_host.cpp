@@ -22,10 +22,12 @@
 #include <span>
 #include <iterator>
 #include <pthread.h>
+void trofy_stop_web_launch();
 extern "C" {
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "native_renderer.h"
+void er_force_full_repaint(void);
 #include "software_backend.h"
 void er_register_assets(void);
 extern const char proof_bundle[];
@@ -138,6 +140,7 @@ bool run() {
         trofy::store_tick();
         er_runtime_pump();
         ok = ps5_react_frame(er_runtime_context(), static_cast<double>(std::clamp<std::int64_t>((now-previous)/1000,0,50)));
+        if(trofy_take_text_repaint())er_force_full_repaint();
         er_commit();
         if (*er_runtime_last_error()) { ok = false; break; }
         ok = ok && presenter.draw(er_software_framebuffer(),damage_tracker_rects(),damage_tracker_moves(),display.width(),display.height());
@@ -154,6 +157,7 @@ bool run() {
         if (elapsed >= 0 && elapsed < 16667)
             hui::sys::sleep_us(static_cast<std::uint32_t>(16667-elapsed));
     }
+    trofy_stop_web_launch();
     trofy::stop_collection();
     trofy_feedback_stop();
     trofy_stop_artwork();

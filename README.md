@@ -1,50 +1,58 @@
 <p align="center">
-  <img src="docs/images/trofy-logo.png" alt="Trofy logo" width="112" />
+  <img src="docs/images/trofy-logo.png" alt="Logo do Trofy" width="112" />
 </p>
 
 <h1 align="center">Trofy</h1>
-<p align="center">Your games. Your trophies. Your memories.</p>
+<p align="center">Seus jogos. Suas conquistas. Suas memórias.</p>
 
-Browse your PS5 games, play time, trophies, and captures in an interface designed for a TV and controller.
+Reúna sua coleção de jogos, horas jogadas, troféus e capturas do PS5 em uma interface feita para TV e controle.
 
-![Trofy home screen with fictional games](docs/images/home-preview.png)
-<p align="center"><strong>Illustrative preview of the interface. The games, artwork, achievements, and statistics are fictional and do not represent real games or user data.</strong></p>
+![Página inicial do Trofy com jogos fictícios](docs/images/home-preview.png)
+<p align="center"><sub>Prévia ilustrativa da interface. Jogos, artes, conquistas e estatísticas são fictícios e não representam jogos reais nem dados de um usuário.</sub></p>
 
-## Features
+## O que você encontra
 
-- Game library with play time.
-- Earned trophies, progress, and platinum trophies.
-- Screenshot gallery and clip previews.
-- Photo Mode for sharing your collection.
-- Hide games from the collection and statistics.
+- Biblioteca de jogos e tempo jogado.
+- Troféus conquistados, progresso e platinas.
+- Galeria de capturas e prévias de clipes (com tela cheia e navegação lateral).
+- Modo foto para compartilhar sua coleção.
+- Trofy Web: acesse sua coleção, fotos e clipes pelo navegador na mesma rede local (PIN fixo/personalizável ou QR Code).
+- Verificação de atualizações direto em Configurações.
+- Opção de ocultar jogos da coleção e das estatísticas.
 
-Trofy reads local data while it is open. It stores its own index, preferences, covers, and backgrounds in **`/data/trofy/`**. It leaves game files, saves, captures, trophies, and folder permissions intact.
+O Trofy consulta os dados locais enquanto está aberto. Seu índice, preferências e capas são salvos em **`/data/trofy/`**. Não modifica jogos, saves, capturas ou troféus e não altera permissões de pastas.
 
-## Compatibility
+## Compatibilidade
 
-| PS5 firmware | Status |
+| Firmware do PS5 | Situação |
 | --- | --- |
-| **13.60** | Tested |
-| Other versions | Unverified |
+| **13.60** | Testado |
+| Outras versões | Não validadas |
 
-## Console profile
+## Perfil do console
 
-Sign in to an **activated local profile** before opening Trofy. In [Prospero Manager](https://github.com/notmaj0r/ProsperoMgr), go to **Settings → Experimental → Offline Activation → Activate**.
+Use um **perfil local ativado** e entre nele antes de abrir o Trofy.
 
-You may need to restart your console and sign in to the profile again. Profile activation can affect trophy reads. Use the read diagnostics in Trofy to investigate collection issues.
+No [Prospero Manager oficial](https://github.com/notmaj0r/ProsperoMgr), acesse:
 
-[Download Prospero Manager](https://github.com/notmaj0r/ProsperoMgr/releases)
+**Settings → Experimental → Offline Activation → Activate**
 
-## Languages
+Pode ser necessário reiniciar o console e entrar novamente no perfil. A ausência de um perfil ativado pode afetar a leitura dos troféus; outras falhas podem ser consultadas no diagnóstico do Trofy.
 
-English, Brazilian Portuguese, Spanish, and French. Trofy follows the console language by default and falls back to English for unsupported languages. You can also choose a language in Settings. Game and trophy names and descriptions come from the console.
+[Baixar o Prospero Manager](https://github.com/notmaj0r/ProsperoMgr/releases)
 
-## Download and support
+## Idiomas
 
-Download Trofy from [Releases](https://github.com/eudanh/Trofy/releases). To report a problem, open an [issue](https://github.com/eudanh/Trofy/issues) with your Trofy version, firmware, loader, and a photo of the diagnostics screen.
+Português brasileiro, inglês, espanhol, francês, alemão, italiano, russo, coreano, chinês simplificado e japonês. O idioma acompanha o console e também pode ser escolhido em Configurações. Idiomas não suportados usam inglês. Nomes e descrições de jogos e troféus seguem os dados disponíveis no console.
 
-## Credits and license
+## Download e suporte
 
-**PS5 React**
+Baixe o pacote nas [Releases](https://github.com/odan01/Trofy/releases). Para relatar um problema, abra uma [Issue](https://github.com/odan01/Trofy/issues) com a versão, o firmware, o carregador utilizado e uma foto do diagnóstico.
 
-© 2026 eudanh and contributors. [GPL-3.0-or-later](LICENSE). Preserve copyright and license notices when redistributing. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency credits.
+Quer compilar ou contribuir? Veja o [guia de desenvolvimento](docs/DEVELOPMENT.md).
+
+## Créditos e licença
+
+**PS5 React — half144**
+
+© 2026 odan01 e colaboradores. [GPL-3.0-or-later](LICENSE). Preserve os avisos de autoria e licença ao redistribuir. Demais créditos em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

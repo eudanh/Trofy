@@ -1,0 +1,47 @@
+body:has(.pin-screen) { overflow: auto; }
+#root:has(> .pin-screen) { display: block; height: auto; padding: 0; }
+
+.pin-screen {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: radial-gradient(ellipse at 50% 15%, color-mix(in srgb, var(--accent) 17%, var(--bg)), var(--bg) 72%);
+}
+.pin-card {
+  width: min(100%, 440px);
+  padding: clamp(20px, 6vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: 0 18px 64px #0003;
+}
+.pin-brand-row, .pin-brand { display: flex; align-items: center; gap: 10px; }
+.pin-brand-row { justify-content: space-between; }
+.pin-brand { font-size: 17px; font-weight: 700; letter-spacing: -.035em; }
+.pin-brand img { width: 38px; height: 38px; border-radius: 10px; flex: none; }
+.pin-intro { margin-top: 29px; text-align: center; }
+.pin-intro h1 { font-size: clamp(23px, 5vw, 32px); letter-spacing: -.045em; line-height: 1.13; text-wrap: balance; }
+.pin-intro p, .pin-status { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.pin-intro p { margin-top: 8px; text-wrap: balance; }
+.pin-status { margin-top: 22px; text-align: center; }
+.pin-form { display: grid; gap: 9px; margin-top: 23px; }
+.pin-form label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.pin-form input {
+  width: 100%; min-height: 58px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); text-align: center;
+  font: 600 25px/1.2 monospace; letter-spacing: .38em; text-indent: .38em;
+}
+.pin-form input::placeholder { color: var(--muted); opacity: .75; }
+.pin-form input[aria-invalid="true"] { border-color: #e86775; }
+.pin-error { color: #ff9da6; font-size: 13px; line-height: 1.4; }
+[data-theme="light"] .pin-error { color: #a92332; }
+.pin-submit {
+  min-height: 48px; margin-top: 7px; padding: 9px 12px;
+  border: 0; border-radius: 11px; background: #0864f7; color: #fff; font-weight: 700;
+}
+.pin-submit:hover { background: #0755d3; }
+.pin-submit:disabled { cursor: wait; opacity: .72; }

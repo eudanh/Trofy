@@ -13,18 +13,11 @@ ativas e o fundo do último jogo pode ser reutilizado entre telas.
 Itens fora da tela podem ser descartados para respeitar o orçamento e relidos
 ao serem necessários. Não existe retenção ilimitada de toda a coleção.
 
-Na abertura, o Trofy prepara as duas primeiras fileiras de Jogos, os ícones
-visíveis de Conquistas, o destaque do Início, as primeiras prévias da Galeria e
-as capas dos jogos mais jogados. A espera por imagens tem prazo de cinco segundos
-após receber o catálogo. Em arenas menores, a preparação permanece limitada à
-abertura. Ao segurar Quadrado, o fundo entra na fila antes do Modo Foto abrir.
-
 ## Cache de imagens
 
-O Trofy tenta reservar uma arena de 512 MiB, com até 256 MiB para pixels.
-Se a reserva falhar, tenta arenas de 320, 256 e 192 MiB, com limites de pixels
-de 192, 128 e 96 MiB, respectivamente. O restante da arena fica disponível
-para outras alocações, como interface, fontes e JavaScript.
+O alvo é 192 MiB de pixels quando a arena de 320 MiB está disponível. Arenas
+menores reduzem o cache: 256 MiB permite 128 MiB de pixels; a alternativa menor
+usa 96 MiB. A reserva considera também interface, fontes e JavaScript.
 O diagnóstico mostra a arena própria e não a RAM total do processo ou do console.
 
 Fontes comprimidas, dimensões, número de pixels, transporte e decodificadores
@@ -41,7 +34,7 @@ sem transformar valores ausentes em zero confirmado.
 
 ## Persistência e execução
 
-O índice, as preferências, as capas e os fundos do Trofy ficam em `/data/trofy/`.
+Somente índice, preferências e capas próprios podem persistir em `/data/trofy/`.
 Fotos, vídeos e fontes do console não são modificados. Não há coleta residente
 após fechar o aplicativo. Consulte PERSISTENCE.md e LOCAL_READER.md.
 

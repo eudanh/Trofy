@@ -23,16 +23,17 @@ def export(destination):
             if source.suffix in {'.pyc','.log'} or source.name in excluded_scripts:continue
             if rel.as_posix() in {'web/lab/QUADRADOS.md','web/lab/native-baseline.json'}:continue
             if rel.parts[0]=='tests' and source.name in {'test_ps5_sources.py','test_local_sources.py'}:continue
-            # Exclude private design studies from publication.
+            # Exclude unused menu art and private design studies from publication.
             if rel.parts[:2]==('web','lab') and len(rel.parts)>2 and rel.parts[2]=='branding' and source.name!='trofy-logo-01.png':continue
-
+            if rel.parts[:2]==('trofy','sce_sys') and source.name in {'pic0.png','pic0.dds'}:continue
             if source.parent==root/'trofy/assets' and (source.suffix=='.jpg' or source.name=='sources.json'):continue
-            if source.suffix in {'.png','.jpg','.jpeg','.webp'} and not (rel.parts[:2] in [('trofy','sce_sys'),('trofy','assets')] or rel.as_posix()=='web/lab/branding/trofy-logo-01.png'):continue
+            web_demo_art={'atlas-hero.webp','atlas-preview.webp','dunas-preview.webp','mare-preview.webp'}
+            if source.suffix in {'.png','.jpg','.jpeg','.webp'} and not (rel.parts[:2] in [('trofy','sce_sys'),('trofy','assets')] or rel.as_posix()=='web/lab/branding/trofy-logo-01.png' or (rel.parts[:3]==('web','lab','trofy-web') and source.name in web_demo_art)):continue
             target=destination/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
-    for name in ('package.json','package-lock.json','tsconfig.json','vite.config.ts','vite.lab.config.ts','vite.refinement.config.ts','index.html','web-lab.html','LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','README.md','.gitignore'):
+    for name in ('package.json','package-lock.json','tsconfig.json','vite.config.ts','vite.lab.config.ts','index.html','web-lab.html','LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','README.md','.gitignore'):
         shutil.copy2(root/name,destination/name)
     docs=destination/'docs';docs.mkdir()
-    for name in ('PUBLICATION.md','RELEASE_TEMPLATE.md','LAUNCH_ASSETS.md','COMPATIBILITY.md','PERSISTENCE.md','LOADING_POLICY.md','LOCAL_READER.md','MEDIA_READER.md','DATA_SOURCES.md'):
+    for name in ('PUBLICATION.md','RELEASE_TEMPLATE.md','LAUNCH_ASSETS.md','COMPATIBILITY.md','PERSISTENCE.md','LOADING_POLICY.md','LOCAL_READER.md','MEDIA_READER.md','DATA_SOURCES.md','QRCODE-MIT.txt'):
         shutil.copy2(root/'docs'/name,docs/name)
     assets=destination/'trofy/assets/optimized';assets.mkdir()
     shutil.copy2(root/'docs/DEVELOPMENT.md',docs/'DEVELOPMENT.md')
@@ -52,8 +53,8 @@ def export(destination):
     startup=destination/'trofy/startup.ts';startup.write_text(re.sub(r'profile: "[^"\n]*"', 'profile: "Jogador"',startup.read_text(encoding='utf-8')),encoding='utf-8')
     (docs/'LAUNCH_ASSETS.md').write_text('''# Identidade do pacote
 
-O pacote inclui icon0.png (512x512), pic0.dds (fundo do menu do PS5) e pic1.dds (abertura estática do sistema,
-3840x2160 BC7).
+O pacote inclui icon0.png (512x512) e pic1.dds (abertura estática do sistema,
+3840x2160 BC7). Não inclui fundo pic0 nem música no menu do PS5.
 O símbolo transparente e a animação do Trofy fazem parte da interface: o logo
 fica estático durante a consulta e os seis traços aparecem uma vez ao concluir.
 Não há som nessa abertura. A compatibilidade dos recursos do menu depende do

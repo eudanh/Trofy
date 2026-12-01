@@ -3,7 +3,7 @@
 ## Verificações automáticas
 
 O workflow `checks.yml` executa auditoria dos arquivos rastreados, testes de
-lógica e formato, TypeScript e compilações da prévia no PC. Em Linux, prepara dependências
+lógica e formato, TypeScript e builds web. Em Linux, prepara dependências
 fixadas, testa os componentes nativos com dados sintéticos, compila o exFAT,
 executa a interface compilada e confere integridade e hashes do pacote.
 Os artefatos ficam disponíveis na execução do GitHub Actions.

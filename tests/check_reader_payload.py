@@ -84,14 +84,14 @@ def main(binary):
         assert result["memories"]==[] and "ART:ON_DEMAND" in result["diagnostics"]
         # The real helper receives language through bounded IPC, with no system
         # service imported into its process. Invalid tags remain rejected.
-        for tag,lang in ((0x544c0001,'pt-BR'),(0x544c0002,'es-ES'),(0x544c0003,'fr-FR'),(0x544c0004,'en-US')):
+        for tag,lang in ((0x544c0001,'pt-BR'),(0x544c0002,'es-ES'),(0x544c0003,'fr-FR'),(0x544c0004,'en-US'),(0x544c0005,'ja-JP'),(0x544c0006,'ko-KR'),(0x544c0007,'zh-CN')):
             with tempfile.TemporaryDirectory() as localized:
                 copy=Path(localized)/'copy';shutil.copytree(root,copy)
                 param=copy/'appmeta/PPSA00001/param.json'
-                param.write_text(json.dumps({'titleId':'PPSA00001','localizedParameters':{key:{'titleName':key} for key in ('pt-BR','es-ES','fr-FR','en-US')}}))
+                param.write_text(json.dumps({'titleId':'PPSA00001','localizedParameters':{key:{'titleName':key} for key in ('pt-BR','es-ES','fr-FR','en-US','ja-JP','ko-KR','zh-CN')}}))
                 answer,code=run(binary,copy,struct.pack('<4sIQII',b'TFQ2',1,12345,2000,tag))
                 assert code==0 and json.loads(answer[24:])['games'][0]['title']==lang
-        answer,code=run(binary,root,struct.pack('<4sIQII',b'TFQ2',1,12345,1000,0x544c0005))
+        answer,code=run(binary,root,struct.pack('<4sIQII',b'TFQ2',1,12345,1000,0x544c0008))
         assert code!=0 and not answer
         # Session ends can be written after the player starts a newer game.
         # Exercise the actual reader and its row cap against PC-only copies.

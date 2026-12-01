@@ -1,28 +1,54 @@
 import {SelectionRail,Slide} from "./selection";
 import {FocusScope,Image,Path,Svg,View,useFocus} from "@ps5-react/core";
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import type {Game} from "./model";
 import {Artwork,Box,Button,Icon,Label,Panel} from "./ui";
 import type {Colors} from "./ui";
-import {useExperience} from "./experience";
+import {useExperience,cue,playTone} from "./experience";
 import type {LanguagePreference} from "./i18n";
 import telegramQr from "./assets/telegram-trofyapp.png";
 import githubQr from "./assets/github-trofy.png";
 import config from "./app.json";
+import {WebSettings} from "./web-settings";
+import {UpdateSettings} from "./update-settings";
+import {useAppUpdate,type AppUpdateController} from "./update";
+import {LanguageFlag} from "./language-flags";
 const appVersion=config.version.split(".").map(Number).join(".");
-const sections=[["language","Idioma","settings"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","bookmark"],["telegram","Telegram","bookmark"],["github","GitHub","bookmark"]] as const;
+const sections=[["language","Idioma","settings"],["web","Acesso web","network"],["update","Atualização","download"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","bookmark"],["telegram","Telegram","bookmark"],["github","GitHub","bookmark"]] as const;
+export type SettingsSection=(typeof sections)[number][0];
 
-export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void;games?:Game[]}){
+export function Settings({p,diagnostics,games=[],initialSection="language",appUpdate,onOpenPinEditor}:{p:Colors;diagnostics:()=>void;games?:Game[];initialSection?:SettingsSection;appUpdate?:AppUpdateController;onOpenPinEditor?:()=>void}){
  const {preferences,update,stored,saving}=useExperience();
- const languages:[LanguagePreference,string][]=[["auto","Automático"],["pt-BR","Português (Brasil)"],["en","English"],["es","Español"],["fr","Français"]];
+ const fallbackUpdate=useAppUpdate({
+  currentVersion:appVersion,
+  autoCheck:false,
+  startupReady:!appUpdate,
+  inUpdateSettings:false,
+  onApplying:()=>{(globalThis as {__ps5ReactNative?:{exit?:()=>void}}).__ps5ReactNative?.exit?.();},
+ });
+ const activeUpdate=appUpdate??fallbackUpdate;
+ const gridLanguages:[Exclude<LanguagePreference,"auto">,string,string][]=[
+  ["pt-BR","Português (Brasil)","Brasil · Padrão"],
+  ["en","English","Inglês"],
+  ["es","Español","Espanhol"],
+  ["fr","Français","Francês"],
+  ["de","Deutsch","Alemão"],
+  ["it","Italiano","Italiano"],
+  ["ru","Русский","Russo"],
+  ["ko","한국어","Coreano"],
+  ["zh-CN","简体中文","Chinês simplificado"],
+  ["ja","日本語","Japonês"],
+ ];
  const [hiddenPage,setHiddenPage]=useState(0);
- const [section,setSection]=useState<(typeof sections)[number][0]>("language");
+ const [section,setSection]=useState<SettingsSection>(initialSection);
+ useEffect(()=>{setSection(initialSection);},[initialSection]);
  const {focus,focusedKey}=useFocus();
- const hidden=preferences.hiddenGames,count=Math.max(1,Math.ceil(hidden.length/4));
+ const hidden=[...preferences.hiddenGames].reverse(),count=Math.max(1,Math.ceil(hidden.length/4));
  const page=Math.min(hiddenPage,count-1),shown=hidden.slice(page*4,page*4+4);
  const restoreKey=(id:string)=>`restore-${id}`;
  const hiddenPager=page>0?"settings-hidden-previous":count>1?"settings-hidden-next":undefined;
- const right={language:`settings-language-${preferences.language}`,controller:"settings-vibration",interface:"settings-reduced-motion",hidden:shown[0]?`restore-${shown[0]}`:"settings-hidden",telegram:"settings-telegram",github:"settings-github"};
+ const showUpdateAction=activeUpdate.status.state==="downloading"||activeUpdate.status.state==="ready"||(activeUpdate.supported&&activeUpdate.status.available&&activeUpdate.status.state!=="applying");
+ const right={web:"settings-web-refresh",update:showUpdateAction?"settings-update-action":"settings-update-check",language:`settings-language-${preferences.language}`,controller:"settings-vibration",interface:"settings-reduced-motion",hidden:shown[0]?`restore-${shown[0]}`:"settings-hidden",telegram:"settings-telegram",github:"settings-github"};
  return <FocusScope onBack={()=>{
   if(!focusedKey||sections.some(([id])=>focusedKey===`settings-${id}`)||focusedKey==="settings-diagnostics")return false;
   return focus(`settings-${section}`);
@@ -33,11 +59,12 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
   </View>
   <Panel y={60} w={268} h={585} p={p}>
    <Box x={14} y={14} w={240}>
-    <SelectionRail p={p} vertical height={62} selected={"settings-"+section} choices={sections.map(([id,title,icon],index)=>({
+    <SelectionRail p={p} vertical height={53} gap={6} selected={"settings-"+section} choices={sections.map(([id,title,icon],index)=>({
       id:"settings-"+id,label:title,width:240,onFocus:()=>setSection(id),activate:()=>focus(right[id]),
       navigation:{nextFocusLeft:"settings-"+id,nextFocusRight:right[id],nextFocusDown:index+1<sections.length?"settings-"+sections[index+1][0]:"settings-diagnostics"},
       render:(ink,active)=><View style={{width:216,flexDirection:"row",alignItems:"center",gap:10}}>
        <Icon name={icon} color={active?"#FFFFFF":p.muted}/><Label size={19} bold={active} color={ink} style={{flex:1}}>{title}</Label>
+       {id==="update"&&(activeUpdate.status.available||activeUpdate.status.state==="ready")?<View style={{width:8,height:8,borderRadius:4,backgroundColor:active?"#FFFFFF":p.accent}}/>:null}
        {active&&id!=="telegram"&&id!=="github"?<Icon name="right" size={16} color={ink}/>:null}
       </View>
     }))}/>
@@ -50,20 +77,68 @@ export function Settings({p,diagnostics,games=[]}:{p:Colors;diagnostics:()=>void
    </Box>
   </Panel>
   <Box x={292} y={60} w={998} h={585}>
-  {section==="language"&&<Panel w={998} h={585} p={p}><Box x={26} y={22} w={946}>
-   <Label size={27} bold color={p.ink}>Idioma</Label>
-   <Label size={16} color={p.muted} style={{marginTop:5}}>Escolha o idioma usado no Trofy.</Label>
-   <View style={{marginTop:22}}>
-    <SelectionRail p={p} vertical height={62} selected={"settings-language-"+preferences.language} choices={languages.map(([value,title])=>({
-      id:"settings-language-"+value,label:title,width:946,activate:()=>update({language:value}),
-      navigation:{nextFocusLeft:"settings-language",nextFocusRight:"settings-language-"+value},
-      render:(ink,active)=><View style={{width:910,flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
-       <Label translate={value==="auto"} size={19} bold={active} color={ink}>{title}</Label>
-       {preferences.language===value?<Icon name="check" color={ink} size={20}/>:null}
-      </View>
-    }))}/>
+  {section==="web"&&<WebSettings p={p} onOpenPinEditor={onOpenPinEditor}/>}
+  {section==="update"&&<UpdateSettings p={p} appUpdate={activeUpdate}/>}
+  {section==="language"&&<Panel w={998} h={585} p={p}><Box x={28} y={24} w={942}>
+   <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"flex-start"}}>
+    <View>
+     <Label size={27} bold color={p.ink}>Idioma</Label>
+     <Label size={15} color={p.muted} style={{marginTop:4}}>Escolha o idioma usado no Trofy.</Label>
+    </View>
+    <Button p={p} focusKey="settings-language-auto" label="Automático" onPress={()=>{playTone(cue.key);update({language:"auto"});}}
+     nextFocusLeft="settings-language" nextFocusRight="settings-language-auto" nextFocusUp="settings-language-auto" nextFocusDown="settings-language-en"
+     style={{
+      height:44,
+      paddingTop:0,
+      paddingBottom:0,
+      paddingLeft:16,
+      paddingRight:16,
+      borderRadius:10,
+      gap:8,
+      backgroundColor:focusedKey==="settings-language-auto"?p.accent:p.soft,
+      borderColor:focusedKey==="settings-language-auto"?"#082F6D":preferences.language==="auto"?p.accent:p.line,
+     }}>
+     <Icon name="globe" size={18} color={focusedKey==="settings-language-auto"?"#FFFFFF":p.accent}/>
+     <Label size={15} bold color={focusedKey==="settings-language-auto"?"#FFFFFF":preferences.language==="auto"?p.accent:p.ink}>Automático</Label>
+     {preferences.language==="auto"?<Icon name="check" size={16} color={focusedKey==="settings-language-auto"?"#FFFFFF":p.accent}/>:null}
+    </Button>
    </View>
-   <Label size={14} color={p.muted} style={{marginTop:26}}>{saving?"Salvando alterações...":stored?"Alterações salvas nesta instalação":"Alterações apenas nesta sessão"}</Label>
+   <View style={{marginTop:20,gap:12}}>
+    {[0,1,2,3,4].map(row=><View key={row} style={{flexDirection:"row",gap:16}}>
+     {[0,1].map(col=>{
+      const index=row*2+col;
+      const [value,nativeName,subtitle]=gridLanguages[index];
+      const id="settings-language-"+value;
+      const active=focusedKey===id;
+      const chosen=preferences.language===value;
+      return <Button key={value} p={p} focusKey={id} label={nativeName} onPress={()=>{playTone(cue.key);update({language:value});}}
+       nextFocusLeft={col===1?"settings-language-"+gridLanguages[index-1][0]:"settings-language"}
+       nextFocusRight={col===0?"settings-language-"+gridLanguages[index+1][0]:id}
+       nextFocusUp={row>0?"settings-language-"+gridLanguages[index-2][0]:"settings-language-auto"}
+       nextFocusDown={row<4?"settings-language-"+gridLanguages[index+2][0]:id}
+       style={{
+        width:463,
+        height:66,
+        paddingTop:0,
+        paddingBottom:0,
+        paddingLeft:14,
+        paddingRight:16,
+        borderRadius:12,
+        gap:14,
+        backgroundColor:active?p.accent:chosen?p.soft:p.bg,
+        borderColor:active?"#082F6D":chosen?p.accent:p.line,
+       }}>
+       <LanguageFlag language={value} size={38}/>
+       <View style={{flex:1,gap:2}}>
+        <Label translate={false} size={17} bold={active||chosen} color={active?"#FFFFFF":p.ink}>{nativeName}</Label>
+        <Label size={13} color={active?"#DCE8FF":chosen?p.accent:p.muted}>{subtitle}</Label>
+       </View>
+       {chosen?<Icon name="check" color={active?"#FFFFFF":p.accent} size={18}/>:null}
+      </Button>;
+     })}
+    </View>)}
+   </View>
+   <Label size={14} color={p.muted} style={{marginTop:18}}>{saving?"Salvando alterações...":stored?"Alterações salvas nesta instalação":"Alterações apenas nesta sessão"}</Label>
   </Box></Panel>}
   {section==="controller"&&<Panel w={998} h={585} p={p}>
    <Box x={26} y={24} w={946}>

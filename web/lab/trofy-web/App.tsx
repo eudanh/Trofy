@@ -1,0 +1,449 @@
+import {imageError,imageLoaded} from "./image-errors";
+import {useAlbumMedia} from "./album-media";
+import {DiagnosticsPage} from "./DiagnosticsPage";
+import {MediaPlayer} from "./MediaPlayer";
+import {installDiagnostics,recordDiagnostic} from "./diagnostics";
+import { WebLocale, WebLanguageSelect, useWebLanguage, useWebLocale, type WebLanguage, type Translate } from "./web-language";
+import { TrophyBrowser, TrophyDetail, gameTrophiesLink, trophyLink } from "./TrophyPages";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ControllerRepeater, sampleController } from "../../controller";
+import logo from "../../../docs/images/trofy-logo.png";
+import type { Capture, Game, WebTrophy } from "./catalog";
+import "./styles.css";
+
+const icons = {
+  network: "M3 4h18v15H3m0-5a5 5 0 0 1 5 5m-5-9a9 9 0 0 1 9 9M3 19h.01",
+  home: "M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z",
+  library: "M4 5h5v14H4z M12 5h3v14h-3z M18 6l3-1 3 13-3 1z",
+  gallery: "M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 5 M15.5 8.5h.01",
+  arrow: "M4 12h15m-6-6 6 6-6 6",
+  trophy: "M8 3h8v7a4 4 0 0 1-8 0z M8 5H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v6m-4 1h8",
+  check: "m5 12 4 4L19 6",
+  back: "M20 12H5m6-6-6 6 6 6",
+  person: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1z",
+  clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2",
+  play: "m8 5 12 7-12 7z",
+  download: "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4",
+  close: "m6 6 12 12M18 6 6 18",
+  search: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm5-2 5 5",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  moon: "M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35z",
+};
+
+export function Icon({ name }: { name: keyof typeof icons }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>;
+}
+
+export function WebWordmark() {
+  return <span className="web-wordmark">Trofy<span className="web-edition"><span>Web</span><span className="web-beta">Beta</span></span></span>;
+}
+
+const pages = [
+  { id: "inicio", label: "Início", icon: "home" },
+  { id: "biblioteca", label: "Biblioteca", icon: "library" },
+  { id: "trofeus", label: "Troféus", icon: "trophy" },
+  { id: "galeria", label: "Galeria", icon: "gallery" },
+] as const;
+type Page = typeof pages[number]["id"] | "trofeu" | "jogo" | "diagnostico";
+type MediaFilter = "all" | Capture["kind"];
+type Selection = { game: Game } | { capture: Capture };
+
+function currentRoute(): {page: Page; game: string; id: string} {
+  const [slug,query] = location.hash.slice(1).split("?",2);
+  const page = slug === "trofeu" || slug === "jogo" || slug === "diagnostico" ? slug : pages.find(item => item.id === slug)?.id ?? "inicio";
+  const params = new URLSearchParams(query);
+  return {page,game:params.get("jogo") || "all",id:params.get("id") ?? ""};
+}
+
+function goToGallery(game: string) {
+  location.hash = game === "all" ? "galeria" : `galeria?jogo=${encodeURIComponent(game)}`;
+}
+
+function useController() {
+  useEffect(() => {
+    const repeater = new ControllerRepeater();
+    let frame = 0;
+    function tick(now: number) {
+      const pad = document.hasFocus() && Array.from(navigator.getGamepads?.() ?? []).find(Boolean);
+      if (pad) {
+        for (const key of repeater.step(sampleController(pad), now)) {
+          const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+          const focused = document.activeElement;
+          if (key === "Escape") dialog?.close();
+          if (key === "Enter" && focused instanceof HTMLElement && focused.matches("button, a")) focused.click();
+          if (key.startsWith("Arrow")) {
+            const controls = Array.from((dialog ?? document).querySelectorAll<HTMLElement>("a[href], button, input, select, video[controls]"))
+              .filter(element => element.getClientRects().length > 0);
+            const index = controls.findIndex(element => element === focused);
+            const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+            controls[index < 0 ? 0 : (index + step + controls.length) % controls.length]?.focus();
+          }
+        }
+      } else repeater.reset();
+      frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+}
+
+function Progress({ game, percent = false }: { game: Game; percent?: boolean }) {
+  const { t, language } = useWebLocale();
+  if (!game.total) return <p className="muted">{t("Troféus indisponíveis")}</p>;
+  const completion = Math.round(game.earned / game.total * 100);
+  return <div className="progress">
+    <span className="stitch-progress-label"><strong>{t("{count}% concluído", { count: completion })}</strong><span>{t("{earned}/{total} troféus", game)}</span></span>
+    <progress max={game.total} value={game.earned} aria-label={t("Troféus de {game}", { game: game.title })} /><span className="progress-count">{percent ? `${completion}%` : `${game.earned}/${game.total}`}</span>
+  </div>;
+}
+
+const formatHours = (hours: number, language: WebLanguage) => `${new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(hours)} h`;
+const hoursLabel = (game: Game, language: WebLanguage, t: Translate) => game.timeKnown === false ? t("Tempo indisponível") : t("{time} jogadas", { time: formatHours(game.hours, language) });
+
+function GameCard({ game, open }: { game: Game; open: () => void }) {
+  const { t, language } = useWebLocale();
+  return <button className="game-card" onClick={open}>
+    <div className="game-art"><img src={game.art} alt="" loading="lazy" onLoad={imageLoaded} onError={imageError} />{game.platinum && <span className="platinum"><Icon name="trophy" /> {t("Platina")}</span>}</div>
+    <div className="card-body">
+      <span className="eyebrow">{t(game.genre)}</span>
+      <span className="card-title"><span className="truncate">{game.title}</span><Icon name="arrow" /></span>
+      <span className="game-time"><Icon name="clock" /> {hoursLabel(game, language, t)}</span>
+      <Progress game={game} />
+    </div>
+  </button>;
+}
+
+function CaptureCard({ capture, gameTitle, open, redesign }: { capture: Capture; gameTitle?: string; open: () => void; redesign: boolean }) {
+  const { t, language } = useWebLocale();
+  return <button className="capture-card" onClick={open}>
+    <div className="capture-art">
+      <img src={capture.preview} alt="" loading="lazy" onLoad={imageLoaded} onError={imageError} />
+      <span className="media-tag"><Icon name={capture.kind === "video" ? "play" : "gallery"} />{capture.kind === "video" ? capture.duration ?? t("Clipe") : t("Foto")}</span>
+    </div>
+    <div className="card-body"><span className="card-title truncate">{t(capture.title)}</span>{redesign ? <>
+      {gameTitle && <span className="muted truncate">{gameTitle}</span>}
+      <span className="game-time"><Icon name="clock" /> {dateLabel(capture.date, language)}</span>
+    </> : <span className="muted truncate">{gameTitle ? `${gameTitle} · ` : ""}{dateLabel(capture.date, language)}</span>}</div>
+  </button>;
+}
+
+const trophyTiers = [
+  ["platinum", "Platina"], ["gold", "Ouro"], ["silver", "Prata"], ["bronze", "Bronze"],
+] as const;
+const tierLabels = Object.fromEntries(trophyTiers);
+const unlocked = (trophy: WebTrophy) => trophy.stateKnown !== false && trophy.earned;
+const pending = (trophy: WebTrophy) => trophy.stateKnown !== false && !trophy.earned;
+const dateLabel = (date: string, language: WebLanguage) => Number.isFinite(Date.parse(date)) ? new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date)) : date;
+
+function TrophyBreakdown({ trophies }: { trophies: readonly WebTrophy[] }) {
+  const { t, language } = useWebLocale();
+  const earned = trophies.filter(unlocked);
+  return <div className="trophy-tiers" aria-label={t("Troféus conquistados por categoria")}>
+    {trophyTiers.map(([tier, label]) => <div className="tier-tile" data-tier={tier} key={tier}>
+      <Icon name="trophy" /><strong>{earned.filter(trophy => trophy.tier === tier).length}</strong><span>{t(label)}</span>
+    </div>)}
+  </div>;
+}
+
+function TrophyList({ trophies }: { trophies: readonly WebTrophy[] }) {
+  const { t, language } = useWebLocale();
+  const [filter, setFilter] = useState<"earned" | "pending" | "all">("earned");
+  const earned = trophies.filter(unlocked).sort((a, b) => (b.earnedAt ?? "").localeCompare(a.earnedAt ?? ""));
+  const waiting = trophies.filter(pending);
+  const rows = filter === "all" ? [...earned, ...waiting, ...trophies.filter(trophy => trophy.stateKnown === false)] : filter === "earned" ? earned.slice(0, 4) : waiting;
+  return <section className="trophy-list" aria-labelledby="trophy-list-heading">
+    <div className="trophy-list-header">
+      <h3 id="trophy-list-heading">{t("Relação de troféus")}</h3>
+      <div className="filters" role="group" aria-label={t("Filtrar troféus")}>
+        <button aria-pressed={filter === "earned"} onClick={() => setFilter("earned")}>{t("Conquistados")}</button>
+        <button aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>{t("Pendentes")} ({waiting.length})</button>
+      </div>
+    </div>
+    {rows.length ? <ul>{rows.map(trophy => <li key={trophy.id}>
+      <span className="tier-tile" data-tier={trophy.tier}>{trophy.icon ? <img src={trophy.icon} alt="" loading="lazy" onLoad={imageLoaded} onError={imageError} /> : <Icon name="trophy" />}</span>
+      <div><a className="trophy-title-link" href={trophyLink(trophy.id)}><strong>{trophy.title}</strong></a><span className="tier-tag" data-tier={trophy.tier}>{t(tierLabels[trophy.tier])}</span>
+        {trophy.description && <p>{trophy.description}</p>}
+        <small>{trophy.stateKnown === false ? t("Estado indisponível") : trophy.earned
+          ? trophy.earnedAt ? t("Conquistado em {date}", { date: dateLabel(trophy.earnedAt, language) }) : t("Conquistado") : t("A conquistar")}</small>
+      </div>
+      {unlocked(trophy) && <Icon name="check" />}
+    </li>)}</ul> : <p className="empty">{t("Nenhum troféu neste filtro.")}</p>}
+    {filter !== "all" && rows.length < trophies.length && <button className="trophy-all" onClick={() => setFilter("all")}>{t("Ver todos os troféus")}</button>}
+  </section>;
+}
+
+export function MediaDownload({ capture, live, original = false }: {
+  capture: Capture; live: boolean; original?: boolean;
+}) {
+  const {t}=useWebLocale();
+  const label=original?t("Baixar original"):capture.kind==="video"?t("Baixar clipe"):t("Baixar foto");
+  const href=live?`/api/download/${encodeURIComponent(capture.id)}`:capture.downloadSource??capture.source;
+  return <a className="primary" href={href} download={capture.fileName}
+    onClick={live ? () => recordDiagnostic("DOWNLOAD_REQUESTED", "download") : undefined}>
+    <Icon name="download"/>{label}
+  </a>;
+}
+
+function Details({ selection, captureGameTitle, trophies, mediaCount, close, showGallery, redesign, live }: {
+  selection: Selection; captureGameTitle?: string; trophies: readonly WebTrophy[]; mediaCount: number;
+  close: () => void; showGallery: (id: string) => void; redesign: boolean; live: boolean;
+}) {
+  const { t, language } = useWebLocale();
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return <dialog ref={ref} onClose={close} aria-labelledby="detail-title" className={"capture" in selection ? "media-viewer" : "game-viewer"}>
+    <button className="close" onClick={() => ref.current?.close()} aria-label={t("Fechar")} autoFocus><Icon name={redesign ? "back" : "close"} /></button>
+    {redesign && <p className="viewer-label">{"capture" in selection ? selection.capture.kind === "video" ? t("Clipe de vídeo") : t("Captura de tela") : t("Detalhes do jogo")}</p>}
+    {"capture" in selection ? <>
+      {selection.capture.kind === "video"
+        ? <MediaPlayer capture={selection.capture}/>
+        : <img className="dialog-photo" src={selection.capture.preview} alt={t(selection.capture.title)} onLoad={imageLoaded} onError={imageError} />}
+      <div className="dialog-body">
+        <div><p className="eyebrow">{captureGameTitle}</p><h2 id="detail-title">{t(selection.capture.title)}</h2><p className="muted">{dateLabel(selection.capture.date, language)}</p>
+          {trophies.map(trophy => <a className="linked-trophy" key={trophy.id} href={trophyLink(trophy.id)}><span className="tier-tile" data-tier={trophy.tier}><Icon name="trophy" /></span><div><small>{t("Troféu vinculado")}</small><strong>{trophy.title} · {t(tierLabels[trophy.tier])}</strong></div></a>)}
+        </div>
+        <MediaDownload key={selection.capture.id} capture={selection.capture} live={live} original={redesign} />
+      </div>
+    </> : <>
+      <div className="game-hero-banner">
+        {selection.game.art && <img className="game-hero-bg" src={selection.game.art} alt="" onLoad={imageLoaded} onError={imageError} />}
+      </div>
+      <div className="dialog-body game-details game-details-hero">
+        <div className="game-detail-heading">
+          <div className="game-detail-art"><img src={selection.game.art} alt="" onLoad={imageLoaded} onError={imageError} /></div>
+          <div><p className="eyebrow">{[t(selection.game.genre), selection.game.platform].filter(Boolean).join(" · ")}</p>
+            <h2 id="detail-title">{selection.game.title}</h2>
+            {!selection.game.platform && <p className="muted">{t(selection.game.description)}</p>}</div>
+        </div>
+        <div className="game-stat-panel">
+          {redesign && <h3>{t("Estatísticas gerais")}</h3>}
+          <div className="game-metrics"><span><Icon name="clock" /> {hoursLabel(selection.game, language, t)}</span>{selection.game.total>0&&<span><Icon name="trophy" /> {t("{earned} de {total} troféus", selection.game)}</span>}</div>
+          <Progress game={selection.game} percent />
+          {trophies.length > 0 && <TrophyBreakdown trophies={trophies} />}
+        </div>
+        <div className="game-detail-actions">
+          <button className={redesign ? "detail-gallery" : "primary"} onClick={() => showGallery(selection.game.id)}><Icon name="gallery" /> {t("Ver mídias do jogo")}{redesign && <span>{mediaCount} {mediaCount === 1 ? t("captura") : t("capturas")}</span>}</button>
+          <a className="secondary-btn" href={gameTrophiesLink(selection.game.id)}><Icon name="trophy" /> {t("Ver todos os troféus")}</a>
+        </div>
+        {trophies.length ? <TrophyList trophies={trophies} /> : redesign && <p className="empty">{t("Lista de troféus indisponível para este jogo.")}</p>}
+      </div>
+    </>}
+  </dialog>;
+}
+
+export interface WebCatalog {
+  games: readonly Game[];
+  captures: readonly Capture[];
+  trophies?: readonly WebTrophy[];
+  heroSrcSet?: string;
+  demo?: boolean;
+}
+
+type CapturePage = { captures: Capture[]; next: string };
+type CaptureState = { game: string; captures: Capture[]; next: string; status: "loading" | "ready" | "error" };
+
+type AppProps = { catalog: WebCatalog; redesign?: boolean; live?: boolean };
+
+export function App(props: AppProps) {
+  useEffect(installDiagnostics,[]);
+  const locale = useWebLanguage();
+  return <LocalizedApp {...props} locale={locale} />;
+}
+
+export function LocalizedApp({ catalog, redesign = false, live = false, locale }: AppProps & {
+  locale: ReturnType<typeof useWebLanguage>;
+}) {
+  const { t, language, setLanguage } = locale;
+  const { games, captures, heroSrcSet, demo } = catalog;
+  const [route, setRoute] = useState(currentRoute);
+  const {page,game:gameFilter}=route;
+  const routeKey = `${page}:${route.id}:${gameFilter}`;
+  const activeNav = page === "trofeu" ? "trofeus" : page === "jogo" ? "biblioteca" : page;
+  const [visited, setVisited] = useState(() => new Set([page]));
+  const [theme, setTheme] = useState<"light" | "dark">(() => document.documentElement.dataset.theme === "light" ? "light" : "dark");
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"recent" | "hours" | "title" | "trophies">("recent");
+  const [media, setMedia] = useState<MediaFilter>("all");
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const content = useRef<HTMLElement>(null);
+  const scroll = useRef<Record<string, number>>({});
+  const trophyReturn = useRef("#trofeus");
+  const gameReturn = useRef("#biblioteca");
+  const requestedGame = live && page === "galeria" && gameFilter !== "all" && games.some(game => game.id === gameFilter) ? gameFilter : "";
+  const album=useAlbumMedia(requestedGame,captures,!!requestedGame,media==="video");
+  const activeCaptures=requestedGame?album:undefined;
+  useController();
+  useLayoutEffect(() => {
+    const main = content.current;
+    const scroller = main && getComputedStyle(main).overflowY === "auto" ? main : document.scrollingElement;
+    scroller?.scrollTo(0, scroll.current[routeKey] ?? 0);
+  }, [routeKey]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#F4F6F8" : "#000000");
+  }, [theme]);
+  useEffect(() => {
+    function update() {
+      const next = currentRoute();
+      const main = content.current;
+      const scroller = main && getComputedStyle(main).overflowY === "auto" ? main : document.scrollingElement;
+      scroll.current[routeKey] = scroller?.scrollTop ?? 0;
+      if (next.page === "trofeu" && page === "trofeus") trophyReturn.current = gameFilter === "all" ? "#trofeus" : gameTrophiesLink(gameFilter);
+      if (next.page === "jogo") gameReturn.current = page === "trofeu" ? trophyLink(route.id) : "#biblioteca";
+      if (next.page !== page || next.id !== route.id || next.game !== gameFilter) setSelection(null);
+      setVisited(previous => previous.has(next.page) ? previous : new Set([...previous, next.page]));
+      setRoute(next);
+    }
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, [page, gameFilter, route.id, routeKey]);
+  function toggleTheme() {
+    const next = theme === "light" ? "dark" : "light";
+    setTheme(next);
+    try { localStorage.setItem(redesign ? "trofy-web-stitch-theme" : "trofy-web-theme", next); } catch {}
+  }
+  const lastPlayed = games.filter(game => /^\d{4}-\d{2}-\d{2}/.test(game.lastPlayed ?? ""))
+    .sort((a, b) => (b.lastPlayed ?? "").localeCompare(a.lastPlayed ?? ""))[0];
+  const featured = lastPlayed ?? games[0];
+  const heroTitle = lastPlayed || demo ? t("Último jogo") : t("Jogo em destaque");
+  const visibleGames = games.filter(game => game.title.toLocaleLowerCase(language).includes(query.trim().toLocaleLowerCase(language)));
+  if (sort === "hours") visibleGames.sort((a, b) => b.hours - a.hours);
+  if (sort === "title") visibleGames.sort((a, b) => a.title.localeCompare(b.title, language));
+  if (sort === "trophies") visibleGames.sort((a, b) => b.earned - a.earned);
+  const capturesForGame = requestedGame ? activeCaptures?.captures ?? [] : captures.filter(capture => gameFilter === "all" || gameFilter === capture.gameId);
+  const visibleCaptures = capturesForGame.filter(capture => media === "all" || media === capture.kind);
+  const knownTimes = games.filter(game => game.timeKnown !== false && Number.isFinite(game.hours));
+  const totalHours = knownTimes.length ? formatHours(knownTimes.reduce((total, game) => total + game.hours, 0), language) : "—";
+  const totalTrophies = games.reduce((total, game) => total + game.earned, 0);
+  const gameTitles = new Map(games.map(game => [game.id, game.title]));
+  const renderCapture = (capture: Capture) => <CaptureCard key={capture.id} capture={capture} redesign={redesign} gameTitle={gameTitles.get(capture.gameId)} open={() => setSelection({ capture })} />;
+  const trophies = catalog.trophies ?? [];
+  const openedTrophy = trophies.find(trophy => trophy.id === route.id);
+  const openedGame = games.find(game => game.id === (page === "trofeu" ? openedTrophy?.gameId : route.id));
+  const featuredTrophy = trophies.filter(trophy => trophy.gameId === featured?.id && unlocked(trophy) && trophy.earnedAt)
+    .sort((a, b) => (b.earnedAt ?? "").localeCompare(a.earnedAt ?? ""))[0];
+  const latest = captures.slice(0, 3);
+  if (redesign) latest.sort((a, b) => Number(b.kind === "video") - Number(a.kind === "video"));
+  const selectionTrophies = selection
+    ? "game" in selection ? trophies.filter(trophy => trophy.gameId === selection.game.id)
+      : trophies.filter(trophy => trophy.gameId === selection.capture.gameId && selection.capture.trophyIds?.includes(trophy.id))
+    : [];
+
+  return <WebLocale.Provider value={{t, language}}>
+    <header className={redesign ? "site-header" : "site-header app-header"}><div className="header-inner">
+      <a className="brand" href="#inicio" aria-label={redesign ? t("Trofy Web · Início") : t("Trofy Web Beta · Início")}><img src={logo} alt="" />{redesign
+        ? <span className="section-brand"><small>{demo ? t("Trofy Web · Demonstração") : "Trofy Web"}</small>{t(pages.find(item => item.id === page)?.label ?? "")}</span>
+        : <WebWordmark />}</a>
+      <nav className="navigation" aria-label={t("Navegação principal")}>
+        {pages.map(item => <a key={item.id} href={`#${item.id}`} aria-current={activeNav === item.id ? "page" : undefined}><Icon name={item.icon} /><span>{t(item.label)}</span></a>)}
+      </nav>
+      <div className="header-tools">
+        <WebLanguageSelect language={language} setLanguage={setLanguage} t={t} />
+        {demo && !redesign && <span className="demo"><i /> {t("Demonstração")}</span>}
+        <button className="theme-toggle" onClick={toggleTheme} aria-label={theme === "dark" ? t("Ativar tema claro") : t("Ativar tema escuro")}>
+          <Icon name={theme === "dark" ? "sun" : "moon"} />
+        </button>
+        {redesign && <span className="profile-symbol" title={t("Coleção do perfil")}><Icon name="person" /></span>}
+      </div>
+    </div></header>
+    <main className={redesign ? "layout" : "layout app-layout"} ref={content}>
+      {page==="diagnostico"&&<DiagnosticsPage/>}
+      {visited.has("trofeus") && <div hidden={page !== "trofeus"}>
+        <TrophyBrowser catalog={catalog} gameFilter={page === "trofeus" ? gameFilter : "all"} />
+      </div>}
+      {page === "trofeu" && (openedTrophy && openedGame
+        ? <TrophyDetail key={openedTrophy.id} trophy={openedTrophy} game={openedGame} catalog={catalog}
+          live={live && !demo} onPhoto={capture => setSelection({capture})} back={trophyReturn.current} />
+        : <p className="empty">{t("Troféus indisponíveis")}</p>)}
+      {page === "jogo" && (openedGame ? <article className="game-page">
+        <a href={gameReturn.current} className="trophy-back"><Icon name="back" />{t("Voltar")}</a>
+        <div className="game-detail-heading">
+          <div className="game-detail-art"><img src={openedGame.art} alt="" onLoad={imageLoaded} onError={imageError} /></div>
+          <div><p className="eyebrow">{openedGame.platform}</p><h1>{openedGame.title}</h1></div>
+        </div>
+        {openedGame.description && <p className="trophy-description">{t(openedGame.description)}</p>}
+        <p className="game-time"><Icon name="clock" />{hoursLabel(openedGame, language, t)}</p>
+        <Progress game={openedGame} percent />
+        <div className="game-page-actions">
+          <a className="primary" href={gameTrophiesLink(openedGame.id)}><Icon name="trophy" />{t("Ver todos os troféus")}</a>
+          <a className="trophy-back" href={`#galeria?jogo=${encodeURIComponent(openedGame.id)}`}><Icon name="gallery" />{t("Ver mídias do jogo")}</a>
+        </div>
+        <TrophyBreakdown trophies={trophies.filter(trophy => trophy.gameId === openedGame.id)} />
+      </article> : <p className="empty">{t("Nenhum jogo encontrado. Tente outro nome.")}</p>)}
+      {visited.has("inicio") && <div hidden={page !== "inicio"}>
+        {redesign
+          ? <h1 className="stitch-sr-only">{t("Minha coleção")}</h1>
+          : <div className="intro"><p className="eyebrow">{t("Seu espaço de jogo")}</p><h1>{t("Minha coleção")}</h1><p className="muted">{t("Jogos, conquistas e os momentos que ficaram.")}</p></div>}
+        <div className="home-overview">
+        {featured ? <section className="hero" aria-label={heroTitle}>
+          <img src={featured.art} srcSet={heroSrcSet} sizes="(max-width: 650px) calc(100vw - 32px), (max-width: 1280px) calc(100vw - 72px), 1208px" alt="" fetchPriority="high" onLoad={imageLoaded} onError={imageError} />
+          <div className="hero-content"><span className="hero-label"><i /> {heroTitle}</span><h2>{featured.title}</h2>{redesign
+            ? <p className="hero-time"><Icon name="clock" /> {hoursLabel(featured, language, t)}</p> : <p>{demo && featured.description ? featured.description : hoursLabel(featured, language, t)}</p>}
+            {redesign && featuredTrophy && <div className="hero-trophy">
+              <span className="tier-tile" data-tier={featuredTrophy.tier}><Icon name="trophy" /></span>
+              <div><small>{t("Último troféu do jogo")}</small><strong>{featuredTrophy.title}</strong></div>
+              <span className="tier-tag" data-tier={featuredTrophy.tier}>{t(tierLabels[featuredTrophy.tier])}</span>
+            </div>}
+            <button className="primary" onClick={() => setSelection({ game: featured })}>{t("Ver jogo")} <Icon name="arrow" /></button></div>
+        </section> : <p className="empty">{t("Nenhum jogo disponível nesta coleção.")}</p>}
+        {redesign && <h2 className="collection-heading">{t("Resumo da coleção")}</h2>}
+        {redesign ? <div className="collection-grid">
+          <a href="#biblioteca" className="collection-card"><Icon name="library" /><span>{t("Biblioteca")}</span><strong>{games.length}</strong><small>{t("Jogos na coleção")}</small></a>
+          <div className="collection-card"><Icon name="clock" /><span>{t("Tempo total")}</span><strong>{totalHours}</strong><small>{t("Jogadas")}</small></div>
+          <div className="collection-card collection-trophies"><span>{t("Conquistas")}</span><p><strong>{totalTrophies}</strong> {t("troféus desbloqueados")}</p>
+            {trophies.length > 0 && <TrophyBreakdown trophies={trophies} />}
+          </div>
+          <a href="#galeria" className="collection-card collection-media"><Icon name="gallery" /><div><strong>{t("{count} mídias", {count: captures.length})}</strong><small>{t("{photos} fotos · {clips} clipes", { photos: captures.filter(capture => capture.kind === "photo").length, clips: captures.filter(capture => capture.kind === "video").length })}</small></div><Icon name="arrow" /></a>
+        </div> : <div className="stats" aria-label={t("Resumo da coleção")}>
+          <div><Icon name="library" /><span><strong>{games.length}</strong> {t("Jogos")}</span></div>
+          <div><Icon name="clock" /><span><strong>{totalHours}</strong> {t("Jogadas")}</span></div>
+          <div><Icon name="trophy" /><span><strong>{totalTrophies}</strong> {t("Troféus")}</span></div>
+          <div><Icon name="gallery" /><span><strong>{captures.length}</strong> {t("Mídias")}</span></div>
+        </div>}
+        </div>
+        <section className="section" aria-labelledby="recent-heading"><div className="section-heading"><h2 id="recent-heading">{t("Mídias recentes")}</h2><a href="#galeria">{t("Ver galeria")} <Icon name="arrow" /></a></div>{latest.length ? <div className="card-grid">{latest.map(renderCapture)}</div> : <p className="empty">{t("Nenhuma mídia disponível nesta coleção.")}</p>}</section>
+        {redesign && games.length > 0 && <section className="section">
+          <div className="section-heading"><h2>{t("Acesso rápido da coleção")}</h2><a href="#biblioteca">{t("Ver biblioteca")} <Icon name="arrow" /></a></div>
+          <div className="quick-games">{games.slice(0, 6).map(game => <button key={game.id} onClick={() => setSelection({ game })}><img src={game.art} alt="" loading="lazy" /><span className="truncate">{game.title}</span></button>)}</div>
+        </section>}
+      </div>}
+      {visited.has("biblioteca") && <div hidden={page !== "biblioteca"}>
+        {redesign ? <h1 className="stitch-sr-only">{t("Biblioteca")}</h1> : <div className="intro"><p className="eyebrow">{t("Coleção do perfil")}</p><h1>{t("Biblioteca")}</h1><p className="muted">{t("Acompanhe seu tempo de jogo e seus troféus.")}</p></div>}
+        <div className="toolbar"><label className="search"><Icon name="search" /><input value={query} onChange={event => setQuery(event.target.value)} type="search" placeholder={redesign ? t("Buscar na coleção ({count})", {count: games.length}) : t("Buscar jogo")} aria-label={t("Buscar jogo")} /></label>{!redesign && <span className="muted" aria-live="polite">{t(visibleGames.length === 1 ? "{count} jogo" : "{count} jogos", { count: visibleGames.length })}</span>}</div>
+        {redesign && <div className="filters library-sort" role="group" aria-label="Ordenar jogos">
+          {([{ id: "recent", label: "Recentes" }, { id: "hours", label: "Mais jogados" }, { id: "title", label: "A–Z" }, { id: "trophies", label: "Troféus" }] as const).map(item => <button key={item.id} aria-pressed={sort === item.id} onClick={() => setSort(item.id)}>{t(item.label)}</button>)}
+        </div>}
+        {redesign && <h2 className="library-heading">{t("Jogos da coleção")} <span aria-live="polite">{visibleGames.length} {visibleGames.length === 1 ? t("título") : t("títulos")}</span></h2>}
+        {visibleGames.length ? <div className={redesign ? "card-grid game-list" : "card-grid library-grid"}>{visibleGames.map(game => <GameCard key={game.id} game={game} open={() => setSelection({ game })} />)}</div> : <p className="empty">{t("Nenhum jogo encontrado. Tente outro nome.")}</p>}
+      </div>}
+      {visited.has("galeria") && <div hidden={page !== "galeria"}>
+        {redesign ? <h1 className="stitch-sr-only">{t("Galeria")}</h1> : <div className="intro"><p className="eyebrow">{t("Momentos da coleção")}</p><h1>{t("Galeria")}</h1><p className="muted">{t("Veja suas capturas e salve as que quiser guardar.")}</p></div>}
+        <div className="toolbar gallery-toolbar">
+          <div className="filters" role="group" aria-label={t("Tipo de mídia")}>{([{ id: "all", label: "Todas" }, { id: "photo", label: "Fotos" }, { id: "video", label: "Clipes" }] as const).map(filter => <button key={filter.id} aria-pressed={media === filter.id} onClick={() => setMedia(filter.id)}>{t(filter.label)}{redesign && <span className="filter-count">{filter.id === "all" ? capturesForGame.length : capturesForGame.filter(capture => capture.kind === filter.id).length}</span>}</button>)}</div>
+          <select value={gameFilter} onChange={event => goToGallery(event.target.value)} aria-label={t("Filtrar mídias por jogo")}><option value="all">{t("Todos os jogos")}</option>{games.map(game => <option key={game.id} value={game.id}>{game.title}</option>)}</select>
+        </div>
+        {(!requestedGame || activeCaptures?.status === "ready" || visibleCaptures.length > 0) &&
+          <p className="results muted" aria-live="polite">{t(live && gameFilter === "all"
+            ? (visibleCaptures.length === 1 ? "{count} mídia recente" : "{count} mídias recentes")
+            : (visibleCaptures.length === 1 ? "{count} mídia" : "{count} mídias"), { count: visibleCaptures.length })}</p>}
+        {visibleCaptures.length > 0 && <div className="card-grid">{visibleCaptures.map(renderCapture)}</div>}
+        {requestedGame && (!activeCaptures || activeCaptures.status === "loading") ? <p className="empty" role="status">{t("Buscando mídias do jogo…")}</p>
+          : requestedGame && activeCaptures?.status === "error" ? <p className="empty" role="status">{t("Não foi possível consultar as mídias deste jogo.")}</p>
+          : !visibleCaptures.length && !activeCaptures?.next ? <p className="empty">{t("Nenhuma mídia para esses filtros.")}</p> : null}
+        {requestedGame && activeCaptures && (activeCaptures.status === "error" || (activeCaptures.next && activeCaptures.status === "ready"))
+          && <button className="primary gallery-more" onClick={activeCaptures.loadMore}>{activeCaptures.status === "error" ? t("Tentar novamente") : t("Carregar mais mídias")}</button>}
+      </div>}
+      <footer className="web-footer"><p>Made with <span aria-label="love">💛</span> <a href="https://github.com/eudanh" target="_blank" rel="noopener noreferrer">eudanh</a></p><p><a href="#diagnostico">{t("Diagnóstico web")}</a></p>
+        {demo && <p>{t("Coleção e mídias fictícias para demonstração")}</p>}
+      </footer>
+    </main>
+    {selection && <Details key={"game" in selection ? "game:"+selection.game.id : "capture:"+selection.capture.id} selection={selection} redesign={redesign} live={live && !demo} trophies={selectionTrophies}
+      mediaCount={"game" in selection ? captures.filter(capture => capture.gameId === selection.game.id).length : 0}
+      captureGameTitle={"capture" in selection ? gameTitles.get(selection.capture.gameId) : undefined}
+      close={() => setSelection(current => current === selection ? null : current)} showGallery={id => {
+      setSelection(current => current === selection ? null : current);
+      setMedia("all");
+      goToGallery(id);
+    }} />}
+  </WebLocale.Provider>;
+}

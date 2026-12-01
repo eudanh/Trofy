@@ -397,7 +397,7 @@ function TrofyApp() {
         </FocusScope> : null}
         {!labLibrary ? <Box x={36} y={872} w={1518}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Label size={13} color={p.muted}>X Abrir registro   ○ Voltar   L1 / R1 Navegar   OPTIONS Sair</Label>
+            <Label size={13} color={p.muted}>X Abrir registro   O Voltar   L1 / R1 Navegar   OPTIONS Sair</Label>
             <Label size={12} color={p.muted}>{snapshot.mode === "demo" ? "Demonstração · Dados ilustrativos" : snapshot.mode === "live" ? snapshot.partial ? "Dados locais · Informações parciais" : "Dados locais · Somente leitura" : "Trofy · Dados indisponíveis"}</Label>
           </View>
         </Box> : null}
@@ -543,7 +543,7 @@ function TrofyApp() {
                     {playedDate(image.date)} · {image.artKey ? "Imagem ilustrativa" : image.kind === "video" ? "Prévia de vídeo local" : "Captura local"}
                   </Label>
                   <Label color="#B7C9DD" size={18}>
-                    ○ Voltar
+                    O Voltar
                   </Label>
                 </View>
               </Box>

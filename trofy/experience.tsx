@@ -6,15 +6,22 @@ import type {Preferences} from "./preferences";
 import {setLanguagePreference} from "./i18n";
 export const tones=["Plim","Toque","Clique","Estalo","Cristal"];
 export const pulses=[{name:"Pluma",weak:6,ms:35,count:1},{name:"Toque",weak:9,ms:40,count:1},{name:"Pulso",weak:12,ms:45,count:1},{name:"Duplo",weak:10,ms:24,count:2},{name:"Trio",weak:14,ms:20,count:3}];
-declare global {var __trofyFeedback:{tone(index:number):boolean;photoOpen?():boolean;pulse(index:number):boolean;vibration?(enabled:boolean):void;light(title:string,enabled:boolean):boolean;readPreferences():string;savePreferences(value:string):boolean;storageReady?():boolean;preferencesState?():number;squareHold?(enabled:boolean,haptics?:boolean):void;squareHoldEnabled?():boolean;holdPulse?(progress:number):void}|undefined;}
+declare global {var __trofyFeedback:{tone(index:number):boolean;photoOpen?():boolean;refreshText?():void;pulse(index:number):boolean;vibration?(enabled:boolean):void;light(title:string,enabled:boolean):boolean;readPreferences():string;savePreferences(value:string):boolean;storageReady?():boolean;preferencesState?():number;squareHold?(enabled:boolean,haptics?:boolean):void;squareHoldEnabled?():boolean;holdPulse?(progress:number):void}|undefined;}
+declare global {var __trofyWeb:{start():void;status():string;ticket():string;pin():string;qrImage(side:number,modules:string):string|null}|undefined;}
+export const isWebAddress=(value:string)=>/^http:\/\/(\d{1,3}\.){3}\d{1,3}:9111$/.test(value);
 const defaults=normalizePreferences(null);
 function initial(){try{const raw=globalThis.__trofyFeedback?.readPreferences()??(typeof sessionStorage!=="undefined"?sessionStorage.getItem("trofy-experience"):null);return normalizePreferences(JSON.parse(raw??"null"));}catch{return normalizePreferences(null);}}
-const Context=createContext<{preferences:Preferences;update:(p:Partial<Preferences>)=>void;stored:boolean;saving:boolean}>({preferences:defaults,update:()=>{},stored:false,saving:false});
+const Context=createContext<{preferences:Preferences;update:(p:Partial<Preferences>)=>void;retrySave:()=>void;hydrated:boolean;stored:boolean;saving:boolean}>({preferences:defaults,update:()=>{},retrySave:()=>{},hydrated:true,stored:false,saving:false});
 export function ExperienceProvider({children}:{children:ReactNode}){
  const [preferences,setPreferences]=useState(initial);
  setLanguagePreference(preferences.language);
  const [hydrated,setHydrated]=useState(()=>globalThis.__trofyFeedback?.storageReady?.()??true);
- const [stored,setStored]=useState(false),[saving,setSaving]=useState(false);
+ const [stored,setStored]=useState(false),[saving,setSaving]=useState(false),[saveAttempt,setSaveAttempt]=useState(0);
+ useEffect(()=>{
+  globalThis.__trofyFeedback?.refreshText?.();
+  const settled=setTimeout(()=>globalThis.__trofyFeedback?.refreshText?.(),280);
+  return ()=>clearTimeout(settled);
+ },[preferences.language]);
  useEffect(()=>{
   globalThis.__trofyFeedback?.vibration?.(preferences.vibration);
   if(!preferences.light)globalThis.__trofyFeedback?.light("",false);
@@ -24,6 +31,23 @@ export function ExperienceProvider({children}:{children:ReactNode}){
   const timer=setInterval(()=>{if(globalThis.__trofyFeedback?.storageReady?.()??true){setPreferences(initial());setHydrated(true);}},150);
   return ()=>clearInterval(timer);
  },[hydrated]);
+ useEffect(()=>{
+  const bridge=globalThis.__trofyWeb;
+  if(!hydrated||!bridge||preferences.web)return;
+  let acquired=false;
+  const acquire=()=>{
+   if(acquired)return;
+   const pin=bridge.pin();
+   if(/^[0-9]{6}$/.test(pin)){
+    acquired=true;
+    setPreferences(value=>value.web?value:{...value,web:{enabled:true,automatic:true,pin}});
+   }
+  };
+  acquire();
+  if(acquired)return;
+  const timer=setInterval(acquire,1200);
+  return ()=>clearInterval(timer);
+ },[hydrated,preferences.web?.pin]);
  useEffect(()=>{
   if(!hydrated)return;
   let timer:ReturnType<typeof setInterval>|undefined;
@@ -36,8 +60,19 @@ export function ExperienceProvider({children}:{children:ReactNode}){
    }else if(typeof sessionStorage!=="undefined"){sessionStorage.setItem("trofy-experience",bytes);setStored(false);}
   }catch{setStored(false);setSaving(false);}
   return ()=>{if(timer!==undefined)clearInterval(timer);};
- },[preferences,hydrated]);
- return <Context.Provider value={{preferences,stored,saving,update:p=>setPreferences(value=>normalizePreferences({...value,...p}))}}>{children}</Context.Provider>;
+ },[preferences,hydrated,saveAttempt]);
+ useEffect(()=>{
+  const bridge=globalThis.__trofyWeb;
+  if(!hydrated||!stored||!preferences.web||!bridge)return;
+  const ensureStarted=()=>{
+   const status=bridge.status();
+   if(!isWebAddress(status)&&status!=="WEB:RESTART_REQUIRED")bridge.start();
+  };
+  ensureStarted();
+  const timer=setInterval(ensureStarted,3500);
+  return ()=>clearInterval(timer);
+ },[hydrated,stored,preferences.web?.pin]);
+ return <Context.Provider value={{preferences,hydrated,stored,saving,retrySave:()=>setSaveAttempt(v=>v+1),update:p=>setPreferences(value=>normalizePreferences({...value,...p}))}}>{children}</Context.Provider>;
 }
 export const useExperience=()=>useContext(Context);
 export function playTone(index:number){try{if(index>=0)globalThis.__trofyFeedback?.tone(index);}catch{}}

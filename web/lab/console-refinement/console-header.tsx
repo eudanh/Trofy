@@ -28,11 +28,11 @@ export function HeaderUnderline({p,page,home,focusedKey}:{p:Colors;page:Page;hom
   if(index<0||page==="diagnostics")return null;
   const width=links[index].width;
   const x=links.slice(0,index).reduce((total,link)=>total+link.width+4,navStart(home));
-  return <Slide rect={{x:x+14,y:74,width:width-28,height:4}} color={p.accent} layer={1}/>;
+  return <Slide rect={{x:x+14,y:74,width:width-28,height:3}} color={p.accent} layer={1}/>;
 }
 
-export function ConsoleHeader({p,s,page,home,go,search,library,trophyFilter}:{
- p:Colors;s:Snapshot;page:Page;home:boolean;go:(page:Page)=>void;search:()=>void;library?:boolean;trophyFilter?:string;
+export function ConsoleHeader({p,s,page,home,go,search,library,trophyGame}:{
+ p:Colors;s:Snapshot;page:Page;home:boolean;go:(page:Page)=>void;search:()=>void;library?:boolean;trophyGame?:string;
 }){
   return <>
     <Box x={36} y={20} w={190} h={62}>
@@ -45,7 +45,7 @@ export function ConsoleHeader({p,s,page,home,go,search,library,trophyFilter}:{
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         {tabs.map(([id,label,width],i)=><View key={id} focusable focusKey={"nav-"+id} accessibilityLabel={tr(label)}
           nextFocusLeft={keyAt(i-1)} nextFocusRight={keyAt(i+1)}
-          nextFocusDown={id==="trophies"&&page==="trophies"?"trophy-filter-"+(trophyFilter??"Todas"):id==="games"&&library?"library-all":undefined}
+          nextFocusDown={id==="trophies"&&page==="trophies"?"trophy-game-"+(trophyGame??"all"):id==="games"&&library?"library-all":undefined}
           onPress={()=>go(id)} style={{width,height:54,alignItems:"center",justifyContent:"center"}}>
           <Label size={19} color={p.ink}>{label}</Label>
         </View>)}

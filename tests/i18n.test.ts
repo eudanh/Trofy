@@ -2,22 +2,33 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {language,selectLanguage,translate,setLanguagePreference,generatedGameDescription} from "../trofy/i18n.ts";
 import {messages} from "../trofy/locales.ts";
+import {cjkMessages} from "../trofy/locales-cjk.ts";
 import assets from "../trofy/assets.config.js";
-test("system locale aliases map to four languages; failure and unsupported locales use English",()=>{
+test("system locale aliases map to ten languages; failure and unsupported locales use English",()=>{
  for(const tag of ["pt-BR","pt-PT","PT_pt","pt"])assert.equal(selectLanguage(tag),"pt-BR");
  for(const tag of ["es","es-ES","es-419","es-MX"])assert.equal(selectLanguage(tag),"es");
  for(const tag of ["fr","fr-FR","fr-CA"])assert.equal(selectLanguage(tag),"fr");
- for(const tag of [undefined,null,17,"ar","ja-JP","","zz"])assert.equal(selectLanguage(tag),"en");
+ for(const tag of ["de","de-DE","de-AT"])assert.equal(selectLanguage(tag),"de");
+ for(const tag of ["it","it-IT","it-CH"])assert.equal(selectLanguage(tag),"it");
+ for(const tag of ["ru","ru-RU"])assert.equal(selectLanguage(tag),"ru");
+ for(const [tag,expected] of [["ja-JP","ja"],["ko-KR","ko"],["zh-CN","zh-CN"],["zh-Hans","zh-CN"]])assert.equal(selectLanguage(tag),expected);
+ for(const tag of [undefined,null,17,"ar","","zz"])assert.equal(selectLanguage(tag),"en");
  const host=globalThis as typeof globalThis&{__ps5ReactNative?:{platform:string;language?:string}};
  host.__ps5ReactNative={platform:"ps5",language:"fr-CA"};assert.equal(language(),"fr");
  host.__ps5ReactNative={platform:"ps5"};assert.equal(language(),"en");
  host.__ps5ReactNative={platform:"ps5",get language(){throw Error('unavailable');}};assert.equal(language(),"en");delete host.__ps5ReactNative;
 });
-test("all catalog entries have four nonempty translations and matching placeholders",()=>{
+test("all catalog entries have seven nonempty translations and matching placeholders",()=>{
  const seen=new Set<string>();
+ const extra=new Set(assets.fonts['Inter-Regular'].extraGlyphs);
  for(const row of messages){
+  assert.equal(row.length,7,`unexpected column count for: ${row[0]}`);
   assert.ok(!seen.has(row[0]),`duplicate key: ${row[0]}`);seen.add(row[0]);
-  for(const text of row){assert.ok(text.trim());assert.deepEqual(text.match(/\{\w+\}/g)?.sort()??[],row[0].match(/\{\w+\}/g)?.sort()??[]);}
+  for(const text of row){
+   assert.ok(text.trim());
+   assert.deepEqual(text.match(/\{\w+\}/g)?.sort()??[],row[0].match(/\{\w+\}/g)?.sort()??[]);
+   for(const ch of text){const cp=ch.codePointAt(0)!;if(cp>126&&ch!=='\n')assert.ok(extra.has(ch),`Missing baked glyph '${ch}' in ${text}`);}
+  }
  }
 });
 test("translation preserves technical codes and dynamic game names",()=>{
@@ -49,8 +60,17 @@ test("baked font includes accented letters used by supported languages and local
 test("manual language overrides the console and Automatic restores detection",()=>{
  const host=globalThis as typeof globalThis&{__ps5ReactNative?:{platform:string;language?:string}};
  host.__ps5ReactNative={platform:"ps5",language:"fr"};
- for(const choice of ["pt-BR","en","es","fr"] as const){setLanguagePreference(choice);assert.equal(language(),choice);}
+ for(const choice of ["pt-BR","en","es","fr","de","it","ru","ja","ko","zh-CN"] as const){setLanguagePreference(choice);assert.equal(language(),choice);}
  setLanguagePreference("auto");assert.equal(language(),"fr");delete host.__ps5ReactNative;
+});
+test("every native UI message has CJK translations and baked glyph coverage",()=>{
+ for(const row of messages)for(const [locale,family] of [["ko","TrofyCJKkr"],["zh-CN","TrofyCJKsc"],["ja","TrofyCJKjp"]] as const){
+  const text=cjkMessages[row[0]]?.[locale];assert.ok(text,`${locale}: ${row[0]}`);
+  assert.deepEqual(text.match(/\{\w+\}/g)?.sort()??[],row[0].match(/\{\w+\}/g)?.sort()??[]);
+  assert.equal(translate(row[0],locale),text);
+  const glyphs=new Set(assets.fonts[family].glyphs);
+  for(const char of text)assert.ok(char==='\n'||glyphs.has(char.codePointAt(0)!),`${family} missing ${char}`);
+ }
 });
 test("game overview phrases translate without translating source descriptions",()=>{
  setLanguagePreference("en");

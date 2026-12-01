@@ -32,7 +32,7 @@ function Capture({memory,p,navigation,show,onFocus}:Pick<ScreenProps,"p"|"show">
 
 // Approved concept 3. Shared by PC and console; the existing header is reused.
 // One selected album page, four visible captures plus a hint of the next row.
-export function AlbumGallery({p,s,go,search,show}:ScreenProps&{search:()=>void}){
+export function AlbumGallery({p,s,go,search,show,updateAvailable}:ScreenProps&{search:()=>void}){
  const {focus,focusedKey}=useFocus();
  const {preferences}=useExperience();
  const [album,setAlbum]=useState(()=>Math.max(0,s.games.findIndex(g=>g.id===selectedAlbum)));
@@ -104,7 +104,7 @@ export function AlbumGallery({p,s,go,search,show}:ScreenProps&{search:()=>void})
    <Box x={56} y={262} w={300} h={432} style={{overflow:"hidden"}}>
     <motion.View initial={false} animate={{y:motionOffset(-albumStart*110)}} transition={{type:"tween",duration:preferences.motion?.18:0,ease:"easeOut"}}
       style={{position:"absolute",top:0,left:0,width:300,height:432}}>
-     {game?<Slide rect={{x:0,y:index*110,width:300,height:100}} color={p.card} radius={15}/>:null}
+     {game?<Slide rect={{x:0,y:index*110,width:300,height:100}} color={p.accent} radius={15}/>:null}
      {albums.map((g,i)=>{
       const n=renderStart+i,id=albumId(n),visible=n>=albumStart&&n<albumStart+4;
       return <Box key={g.id} y={n*110} w={300} h={100}>
@@ -114,7 +114,7 @@ export function AlbumGallery({p,s,go,search,show}:ScreenProps&{search:()=>void})
         nextFocusLeft={id} nextFocusRight={rows[at]&&g.id===key?"memory-"+rows[at].id:id}
         style={{width:300,height:100,padding:10,gap:14,flexDirection:"row",alignItems:"center",backgroundColor:"transparent"}}>
         <Artwork game={g} width={76} height={76} fit="contain" radius={8}/>
-        <Label translate={false} size={20} bold={g.id===key} color={p.ink} lines={2} style={{width:182,lineHeight:25}}>{g.title}</Label>
+        <Label translate={false} size={20} bold={g.id===key} color={g.id===key?"#FFFFFF":p.ink} lines={2} style={{width:182,lineHeight:25}}>{g.title}</Label>
        </View>
       </Box>;
      })}
@@ -123,7 +123,7 @@ export function AlbumGallery({p,s,go,search,show}:ScreenProps&{search:()=>void})
    <Box x={70} y={824} w={350}><Label size={14} color={p.muted}>{s.games.length?`${index+1} de ${s.games.length} jogos · ↑ ↓ Escolher`:""}</Label></Box>
    <Box x={380} y={112} w={1160} h={746} c={p.card} style={{borderRadius:22}}>
     <Box x={28} y={28} w={1104}><Label translate={false} size={28} bold color={p.ink} lines={1}>{game?.title??translate("Seus momentos")}</Label><Label size={16} color={p.muted} style={{marginTop:8}}>Fotos e clipes</Label></Box>
-    <Box x={22} y={102} w={1120} h={628} style={{overflow:"hidden"}}>{list.map((m,i)=><Box key={m.id} x={i%2*566} y={Math.floor(i/2)*296} w={550} h={280}><Capture memory={m} p={p} show={show} onFocus={()=>{if(pos.item!==start+i)store({...pos,item:start+i});}} navigation={{nextFocusLeft:i%2?`memory-${list[i-1].id}`:albumKey,nextFocusRight:i%2===0&&list[i+1]?`memory-${list[i+1].id}`:`memory-${m.id}`,nextFocusUp:"__trofy-edge",nextFocusDown:"__trofy-edge"}}/></Box>)}</Box>
+    <Box x={22} y={102} w={1120} h={628} style={{overflow:"hidden"}}>{list.map((m,i)=><Box key={m.id} x={i%2*566} y={Math.floor(i/2)*296} w={550} h={280}><Capture memory={m} p={p} show={(item)=>show(item,rows)} onFocus={()=>{if(pos.item!==start+i)store({...pos,item:start+i});}} navigation={{nextFocusLeft:i%2?`memory-${list[i-1].id}`:albumKey,nextFocusRight:i%2===0&&list[i+1]?`memory-${list[i+1].id}`:`memory-${m.id}`,nextFocusUp:"__trofy-edge",nextFocusDown:"__trofy-edge"}}/></Box>)}</Box>
     {game&&!rows.length?<Box x={22} y={102} w={1116} h={410} c={p.bg} style={{alignItems:"center",justifyContent:"center",gap:12,borderRadius:16}}>
      <Icon name="image" size={46} color={p.accent}/>
      <Label size={23} bold color={p.ink}>{response.error?"Não foi possível consultar as capturas.":s.mode==="live"&&!response.value?"Carregando capturas deste jogo…":"Nenhuma captura acessível para este jogo e perfil."}</Label>
@@ -131,7 +131,7 @@ export function AlbumGallery({p,s,go,search,show}:ScreenProps&{search:()=>void})
     </Box>:null}
    </Box>
    {!s.games.length?<Box x={70} y={290}><Empty p={p} title="Nenhum jogo disponível" subtitle="A galeria usa os registros da sua coleção local."/></Box>:null}
-   <ConsoleHeader p={p} s={s} page="gallery" home={false} go={go} search={search}/>
+   <ConsoleHeader p={p} s={s} page="gallery" home={false} go={go} search={search} updateAvailable={updateAvailable}/>
   </Box>
  </FocusScope>;
 }

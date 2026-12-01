@@ -7,7 +7,7 @@ for (let frame = 0; frame < 650; frame++) {
   NativeUI.tick(16);
   __ps5ReactFrame(16);
   NativeUI.commit();
-  if (frame === 0 && __case !== "render-error") check(textExists(__case==='locale-en'||__case==='locale-missing'?'Every game, a story.':__case==='locale-es'?'Cada juego, una historia.':__case==='locale-fr'?'Chaque jeu, une histoire.':"Cada jogo, uma história."), "test observes the initial splash");
+  if (frame === 0 && __case !== "render-error") check(textExists("Trofy"), "test observes the initial splash");
   if(frame===0&&__case!=="render-error")check(!__qa.animations.some(a=>a.duration===570),"logo stays static before ready");
   if (frame === 100 && __case === "slow-media") {
     check(!__qa.animations.some(a=>a.duration===570),"no ray animation while collecting");
@@ -41,10 +41,11 @@ if(__case.startsWith('locale-')){
  __ps5ReactDispatch('touchpad');frames();
  check(textExists(en?'Settings':es?'Configuración':'Paramètres'),'settings translated');
  check(textExists(en?'Hidden games':es?'Juegos ocultos':'Jeux masqués'),'hidden management translated');
- for(const [choice,title] of [['en','Settings'],['es','Configuración'],['fr','Paramètres'],['pt-BR','Configurações']]){
+ for(const [choice,title] of [['en','Settings'],['es','Configuración'],['fr','Paramètres'],['pt-BR','Configurações'],['ko','설정'],['zh-CN','设置'],['ja','設定']]){
   check(__ps5ReactFocus('settings-language-'+choice),'manual language reachable '+choice);
   __ps5ReactDispatch('confirm');frames();check(textExists(title),'language updates without restarting '+choice);
  }
+ check(__qa.repaints>=7,'font-family changes request a clean native frame');
  check(__ps5ReactFocus('settings-language-auto'),'Automatic reachable');__ps5ReactDispatch('confirm');frames();
  check(textExists(en?'Settings':es?'Configuración':'Paramètres'),'Automatic returns to console language');
  check(__ps5ReactFocus('settings-diagnostics'),'stable controller IDs across languages');__ps5ReactDispatch('confirm');frames();
@@ -55,6 +56,17 @@ if(__case.startsWith('locale-')){
  check(textExists(en?'PS5 · YOUR JOURNEY':es?'PS5 · TU RECORRIDO':'PS5 · VOTRE PARCOURS'),'game overview journey translated');
  check(!textExists('Dados locais do perfil. Horas baseadas nas sessões registradas.'),'generated reader description translated');
  check(__qa.errors.length===0,'localized UI has no native exceptions');
+}
+if (__case === "web-settings") {
+ const frames=()=>{for(let i=0;i<40;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ __ps5ReactDispatch("touchpad");frames();
+ check(__ps5ReactFocus("settings-web"),"web section is reachable");frames();
+ check(textExists("345678")&&textExists("http://192.168.42.7:9111"),"automatic PIN and address are shown");
+ check(__qa.qr?.side>20&&__qa.qr.modules.length===__qa.qr.side**2,"QR matrix generated from paired URL");
+ __ps5ReactDispatch("right");frames();
+ check(JSON.parse(__ps5ReactInspect()).some(n=>n.focusKey==="settings-web-refresh"&&n.focused),"right moves straight to refresh");
+ const starts=__qa.webStarts;__ps5ReactDispatch("confirm");frames();check(__qa.webStarts>starts,"refresh button starts the connection");
+ check(__qa.errors.length===0,"web settings have no native exceptions");
 }
 if (__case === "settings"||__case==="session-store"||__case==="persistent-settings") {
   const advance = () => { for (let i = 0; i < 20; i++) { NativeUI.tick(16); __ps5ReactFrame(16); NativeUI.commit(); } };
@@ -492,5 +504,31 @@ if(__case==="search-keyboard"){
  check(__qa.animations.length>before,'keyboard movement animates in native renderer');
  check(__ps5ReactFocus('search-key-space'),'space key reachable');frames();
  check(__renderedPixel(350,622)===blue&&__renderedPixel(980,622)===blue,'the plate reaches both ends of the native spacebar');
+}
+if(__case==="update-ui"){
+ const hasFocus=(id)=>JSON.parse(__ps5ReactInspect()).some(n=>n.focused&&n.focusKey===id);
+ const tickMs=ms=>{const steps=Math.ceil(ms/16);for(let i=0;i<steps;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
+ tickMs(4200);
+ check(textExists('Atualização disponível')&&textExists('v0.3.46 →')&&textExists('v0.3.47')&&textExists('128.0 MB'),'first-time update popup renders on new version');
+ __ps5ReactDispatch('r1');tickMs(160);
+ __ps5ReactDispatch('l1');tickMs(160);
+ __ps5ReactDispatch('touchpad');tickMs(160);
+ __ps5ReactDispatch('back');tickMs(160);
+ check(textExists('Atualização disponível')&&hasFocus('update-popup-open'),'modal blocks shoulder, touchpad, and back while open');
+ check(__ps5ReactFocus('update-popup-later'),'dismiss button focusable');
+ __ps5ReactDispatch('confirm');tickMs(320);
+ check(!textExists('Atualização disponível'),'dismiss closes popup');
+ check(__qa.updatePrefs.dismissedUpdateVersion==='0.3.47','dismissed version saved to preferences');
+ __ps5ReactDispatch('touchpad');tickMs(320);
+ check(__ps5ReactFocus('settings-update'),'settings update tab reachable');
+ __ps5ReactDispatch('right');tickMs(320);
+ check(textExists('Nova versão v0.3.47')&&textExists('128.0 MB'),'update settings shows minimal version, size, and candidate status');
+ check(__ps5ReactFocus('settings-update-action'),'download button focusable');
+ __ps5ReactDispatch('confirm');tickMs(2200);
+ check(textExists('Atualização verificada e pronta para aplicar.')&&textExists('Aplicar e fechar Trofy'),'download promotes to ready apply state');
+ check(__ps5ReactFocus('settings-update-action'),'apply action stays focused seamlessly');
+ __ps5ReactDispatch('confirm');tickMs(500);
+ check(__qa.updateExited===true,'applying staged update requests clean app exit');
+ check(__qa.errors.length===0,'update UI flow has no runtime errors');
 }
 console.log(JSON.stringify({ test: __case, passed: __runtime_failed === 0, dateParse: typeof Date.parse, memoryLimitMiB: 24, metadataPages: __qa.requests, splashRemoved: !textExists("Cada jogo, uma história.") }));
