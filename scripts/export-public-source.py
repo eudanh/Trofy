@@ -25,7 +25,7 @@ def export(destination):
             if rel.parts[0]=='tests' and source.name in {'test_ps5_sources.py','test_local_sources.py'}:continue
             # Exclude unused menu art and private design studies from publication.
             if rel.parts[:2]==('web','lab') and len(rel.parts)>2 and rel.parts[2]=='branding' and source.name!='trofy-logo-01.png':continue
-            if rel.parts[:2]==('trofy','sce_sys') and source.name in {'pic0.png','pic0.dds'}:continue
+            if rel.parts[:2]==('trofy','sce_sys') and source.name=='pic0.png':continue
             if source.parent==root/'trofy/assets' and (source.suffix=='.jpg' or source.name=='sources.json'):continue
             web_demo_art={'atlas-hero.webp','atlas-preview.webp','dunas-preview.webp','mare-preview.webp'}
             if source.suffix in {'.png','.jpg','.jpeg','.webp'} and not (rel.parts[:2] in [('trofy','sce_sys'),('trofy','assets')] or rel.as_posix()=='web/lab/branding/trofy-logo-01.png' or (rel.parts[:3]==('web','lab','trofy-web') and source.name in web_demo_art)):continue
