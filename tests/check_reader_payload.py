@@ -151,7 +151,7 @@ def main(binary):
         (user_meta / "pic0.png").write_bytes(png_fixture(32,16))
         assert art(2,"PPSA00001")[1:3]==(32,16)
         (user_meta / "pic0.png").unlink()
-        assert art(2,"PPSA00001")[0]!=0 and art(1,"../../x")[0]!=0
+        assert art(2,"PPSA00001")==(0,1,1,b"\x00\xff\x00\xff") and art(2,"PPSA99999")[0]!=0 and art(1,"../../x")[0]!=0
         (user_meta / "icon0.png").write_bytes(red);(meta / "icon0.png").write_bytes(blue)
         original=(state / "TRPTITLE.DAT").read_bytes()
         for flag in (0,16):

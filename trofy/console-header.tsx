@@ -6,6 +6,8 @@ import type { Colors } from "./ui";
 import type { Page } from "./screens";
 import type { Snapshot } from "./startup";
 import { collectionMetrics } from "./home-data";
+import { useExperience } from "./experience";
+import { SantaHat } from "./seasonal-snow";
 
 export function CollectionMetrics({ s, p, width = 900 }: { s: Snapshot; p: Colors; width?: number }) {
   return <View style={{ flexDirection: "row", width }}>
@@ -31,9 +33,10 @@ export function HeaderUnderline({p,page,home,focusedKey}:{p:Colors;page:Page;hom
   return <Slide rect={{x:x+14,y:74,width:width-28,height:4}} color={p.accent} layer={1}/>;
 }
 
-export function ConsoleHeader({p,s,page,home,go,search,library,trophyFilter,updateAvailable=false}:{
- p:Colors;s:Snapshot;page:Page;home:boolean;go:(page:Page)=>void;search:()=>void;library?:boolean;trophyFilter?:string;updateAvailable?:boolean;
+export function ConsoleHeader({p,s,page,home,go,search,library,libraryTarget,trophyFilter,updateAvailable=false}:{
+ p:Colors;s:Snapshot;page:Page;home:boolean;go:(page:Page)=>void;search:()=>void;library?:boolean;libraryTarget?:string;trophyFilter?:string;updateAvailable?:boolean;
 }){
+  const { preferences } = useExperience();
   return <>
     <Box x={36} y={20} w={190} h={62}>
       <Label size={39} bold color={p.ink}>Trofy</Label>
@@ -41,11 +44,12 @@ export function ConsoleHeader({p,s,page,home,go,search,library,trophyFilter,upda
         <Label translate={false} size={11} bold color={p.accent} style={{lineHeight:15}}>Beta</Label>
       </Box>
     </Box>
+    {preferences.holidayTheme ? <SantaHat /> : null}
     <Box x={navStart(home)} y={25} w={home ? 970 : 1280} h={60}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         {tabs.map(([id,label,width],i)=><View key={id} focusable focusKey={"nav-"+id} accessibilityLabel={tr(label)}
           nextFocusLeft={keyAt(i-1)} nextFocusRight={keyAt(i+1)}
-          nextFocusDown={id==="trophies"&&page==="trophies"?"trophy-filter-"+(trophyFilter??"Todas"):id==="games"&&library?"library-all":undefined}
+          nextFocusDown={id==="trophies"&&page==="trophies"?"trophy-filter-"+(trophyFilter??"Todas"):id==="games"&&library?(libraryTarget??"library-all"):undefined}
           onPress={()=>go(id)} style={{width,height:54,alignItems:"center",justifyContent:"center"}}>
           <Label size={19} color={p.ink}>{label}</Label>
         </View>)}

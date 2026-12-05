@@ -235,6 +235,35 @@ export function UpdateSettings({ p, appUpdate }: { p: Colors; appUpdate: AppUpda
                 <Label translate={false} size={14} bold color={p.ink}>{sizeDisplay}</Label>
               </View>
             </View>
+
+            {(status.available || ready || downloading) && status.notes.length > 0 ? (
+              <View style={{ marginTop: 22 }}>
+                <Label size={16} bold color={p.ink}>Novidades desta versão</Label>
+                <View
+                  style={{
+                    marginTop: 10,
+                    backgroundColor: p.bg,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: p.line,
+                    paddingTop: 12,
+                    paddingBottom: 12,
+                    paddingLeft: 16,
+                    paddingRight: 16,
+                    gap: 8,
+                  }}
+                >
+                  {status.notes.slice(0, 4).map((note, idx) => (
+                    <View key={idx} style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.accent, marginTop: 7 }} />
+                      <Label translate={false} size={14} color={p.ink} lines={2} style={{ flex: 1 }}>
+                        {note}
+                      </Label>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </View>
         </Box>
       </Panel>

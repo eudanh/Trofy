@@ -59,6 +59,15 @@ std::string web_capture_page(const Roots&,unsigned profile,const std::string& ga
     if(!cursor.empty())return R"({"memories":[],"mediaMore":false})";
     return R"({"memories":[{"id":"video/NPXS40087/PPSA12345/123/from-page.mp4","gameId":"PPSA12345","title":"On demand"}],"mediaMore":true,"mediaCursor":"20261023_000000_00000000/video/123"})";
 }
+std::string web_recent_captures(const Roots&,unsigned,const std::vector<std::string>&,
+                                const std::map<std::string,std::string>&,
+                                const std::string&,std::size_t){
+    return R"({"memories":[],"mediaMore":false,"mediaCursor":""})";
+}
+std::string web_unlinked_captures(const Roots&,unsigned,const std::set<std::string>&,
+                                  const std::string&,std::size_t){
+    return R"({"memories":[],"mediaMore":false,"mediaCursor":""})";
+}
 bool cached_artwork(unsigned,const std::string&,const std::string&,OriginalImage&,std::size_t){return false;}
 bool original_jxr(const std::vector<unsigned char>& bytes,OriginalImage& image,std::size_t,std::size_t*){
     if(bytes!=std::vector<unsigned char>{'J','X','R'})return false;

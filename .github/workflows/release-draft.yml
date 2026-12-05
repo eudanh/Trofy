@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -38,9 +40,21 @@ jobs:
         with:
           name: trofy-candidate
           path: candidate
-      - name: Create unpublished experimental draft
+      - name: Prepare release assets
+        run: |
+          mkdir -p release-assets
+          cp candidate/dist/ps5/Trofy-PPSA09111-*.exfat release-assets/Trofy.exfat
+          cp candidate/dist/ps5/Trofy-*-folder.zip release-assets/PPSA09111.zip
+          (cd release-assets && sha256sum Trofy.exfat PPSA09111.zip > SHA256SUMS)
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/Trofy.exfat
+            release-assets/PPSA09111.zip
+      - name: Create unpublished release draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease --title "Trofy $RELEASE_TAG — experimental" --notes-file docs/RELEASE_TEMPLATE.md $(find candidate -name '*.exfat' -o -name '*receipt.json' -o -name SHA256SUMS -o -name candidate-verification.json)
+          gh release create "$RELEASE_TAG" --verify-tag --draft --title "Trofy $RELEASE_TAG" --notes-file docs/RELEASE_TEMPLATE.md release-assets/Trofy.exfat release-assets/PPSA09111.zip release-assets/SHA256SUMS

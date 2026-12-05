@@ -97,9 +97,13 @@ std::size_t reservation(const std::vector<trofy::ArtRequest>& batch){
     }
     return std::min(total,cache_budget);
 }
-// Recently viewed backgrounds are as valuable as covers/badges. A catalogue
-// prefetch must not evict them merely because they belong to another kind.
-int retention(const Asset& asset){return asset.request.kind=="photo"?0:1;}
+// Keep covers and trophy badges protected from gallery photo/thumbnail churn.
+int retention(const Asset& asset){
+    if(asset.request.kind=="photo")return 0;
+    if(asset.request.kind=="trophy")return 2;
+    if(asset.request.kind=="cover")return 3;
+    return 1;
+}
 bool evict(std::size_t required){
     // Plan first. An impossible reservation must not throw away useful covers
     // and then fail anyway while visible wallpapers/previews pin the budget.
@@ -116,7 +120,7 @@ bool evict(std::size_t required){
         else if(viewed>previous)previous=viewed;
     }
     const auto priority=[&](const Asset& asset){
-        return asset.background_viewed&&asset.background_viewed>=previous?2:retention(asset);
+        return asset.background_viewed&&asset.background_viewed>=previous?3:retention(asset);
     };
     std::sort(eligible.begin(),eligible.end(),[&](auto a,auto b){
         auto ar=priority(a->second),br=priority(b->second);

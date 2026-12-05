@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {normalizePreferences} from "../trofy/preferences.ts";
 test("final defaults replace all experimental settings, preserving hidden games and photo model",()=>{
  const p=normalizePreferences({theme:"night",motion:false,momentLimit:12,haptic:4,light:false,sound:-1,hiddenGames:["PPSA00001","PPSA00001","../bad"],photoStyle:"cinematic"});
- assert.deepEqual(p,{theme:"blue",motion:false,momentLimit:3,haptic:0,light:false,vibration:true,sound:3,language:"auto",updateAutoCheck:true,hiddenGames:["PPSA00001"],photoStyle:"cinematic"});
+ assert.deepEqual(p,{theme:"blue",motion:false,momentLimit:3,haptic:0,light:false,vibration:true,soundEnabled:true,soundVolume:8,sound:3,holidayTheme:true,holidayNoticeSeen:false,language:"auto",updateAutoCheck:true,hiddenGames:["PPSA00001"],photoStyle:"cinematic"});
  assert.deepEqual(normalizePreferences({...p,sound:0,haptic:2,photoStyle:"ceramic"}),{...p,photoStyle:"ceramic"});
  assert.equal(normalizePreferences({photoStyle:"diagonal"}).photoStyle,"editorial");
  assert.equal(normalizePreferences({photoStyle:"editorial"}).photoStyle,"editorial");
@@ -15,6 +15,10 @@ test("controller effects default on and independently survive a save and reload"
  assert.equal(stored.haptic,-1);assert.equal(stored.light,true);
  const lightsOff=normalizePreferences({...stored,vibration:true,light:false});
  assert.equal(lightsOff.haptic,0);assert.equal(lightsOff.light,false);
+ const muted=normalizePreferences({soundEnabled:false,soundVolume:15});
+ assert.equal(muted.sound,-1);assert.equal(muted.soundEnabled,false);assert.equal(muted.soundVolume,10);
+ const soft=normalizePreferences({soundVolume:0});
+ assert.equal(soft.soundVolume,1);assert.equal(soft.sound,3);
 });
 
 

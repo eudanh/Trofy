@@ -4,7 +4,7 @@ import {generatedGameDescription} from "./i18n";
 import { useCollectionPage } from "./collection-pages";
 import { View,FocusScope,motion,useFocus,useNavigationEvents } from "@ps5-react/core";
 import { useEffect, useState,useRef,useLayoutEffect } from "react";
-import {useNavigationSound} from "./experience";
+import {cue,playSectionTone,useNavigationSound} from "./experience";
 import {prefetchArtwork} from "./original-art";
 import {
   Artwork,
@@ -179,7 +179,7 @@ export function Trophies({
   index: number;
   setIndex: (v: number) => void;
 }) {
-  useNavigationSound(["trophy-","nav-trophies"],`${gameId}:${filter}:${index}`);
+  useNavigationSound(["trophy-"],`${gameId}:${filter}:${index}`,true,true);
   const window = useTrophyWindow(s, game, gameId, filter, index);
   const list = window.list;
   const pages = Math.max(1, Math.ceil(window.total / 6));
@@ -371,7 +371,7 @@ export function Trophies({
 const galleryPositions = new Map<string, { cursors: string[]; batch: number; page: number }>();
 function LocalGallery({p,s,game,show,onAlbums,onDetailEntry}: ScreenProps & {game:Game;onAlbums?:()=>void;onDetailEntry?:(key:string|null)=>void}) {
   const chosen=game;
-  useNavigationSound(["memory-","gallery-"],game.id);
+  useNavigationSound(["memory-","gallery-"],game.id,true,true);
   const key=chosen?.id??"";const saved=galleryPositions.get(key);
   const [position,setPosition]=useState(saved??{cursors:[""],batch:0,page:0});
   useEffect(()=>setPosition(galleryPositions.get(key)??{cursors:[""],batch:0,page:0}),[key]);
@@ -427,7 +427,7 @@ function RecentGallery({p,s,show}:ScreenProps){
  const unique=new Map<string,Memory>();for(const m of [...s.memories,...groups])if(visibleIds.has(m.gameId))unique.set(m.id,m);
  const rows=[...unique.values()].sort((a,b)=>a.date===b.date?0:a.date>b.date?-1:1).slice(0,240);
  const start=Math.floor(offset/6)*6,list=rows.slice(start,start+6);
- useNavigationSound(["memory-","nav-gallery"],String(start));
+ useNavigationSound(["memory-"],String(start),true,true);
  useEffect(()=>{const timer=setTimeout(()=>{for(const m of rows.slice(start+6,start+9))if(!m.artKey)prefetchArtwork("mediaThumb",m.id);},180);return()=>clearTimeout(timer);},[start,rows.map(m=>m.id).join(":")]);
  function move(delta:number){const next=Math.max(0,offset+delta);if(next>=rows.length&&s.mode==="live"&&(batch+1)*4<s.games.length){setBatch(batch+1);return;}if(rows.length){const n=Math.min(next,rows.length-1);target.current=n;setOffset(n);focus(`memory-${rows[n].id}`);}}
  useLayoutEffect(()=>{if(target.current!==null&&rows[target.current]){focus(`memory-${rows[target.current].id}`);target.current=null;}},[start,rows.length,focus]);
@@ -490,6 +490,7 @@ export function GameSummary({
 }: ScreenProps & { game: Game; setTab: (tab: string) => void }) {
   const details=useCollectionPage("game",game.id,"",s.trophies.filter(t=>t.gameId===game.id).length<game.total);
   const trophies=details.value?.trophies??s.trophies;
+  useNavigationSound(["detail-","milestone-"],game.id,true,true);
   return (
     <>
       <Panel w={416} h={370} p={p}><Box x={22} y={15}><Artwork game={game} width={372} height={340} fit="contain" radius={12} /></Box></Panel>
@@ -516,7 +517,7 @@ export function GameSummary({
           <Button
             p={p}
             focusKey="detail-summary-content" nextFocusUp="detail-Resumo"
-            onPress={() => setTab("Troféus")}
+            onPress={() => { playSectionTone(cue.record); setTab("Troféus"); }}
             style={{ marginTop: 18, alignSelf: "flex-start" }}
           >
             <Label color={p.accent}>Ver conquistas</Label>
@@ -533,6 +534,7 @@ export function GameSummary({
             .map((t) => (
               <Button
                 p={p}
+                focusKey={`milestone-${t.id}`}
                 nextFocusUp="detail-summary-content"
                 onPress={() => inspect(t)}
                 key={t.id}
@@ -564,6 +566,7 @@ export function GameSummary({
 }
 export function Activity({ p, s, open }: ScreenProps) {
   const {focusedKey}=useFocus();
+  useNavigationSound(["activity-"],"",true,true);
   const active=s.games.slice(0,4).findIndex(g=>focusedKey==="activity-"+g.id);
   return (
     <>
@@ -613,9 +616,11 @@ export function Activity({ p, s, open }: ScreenProps) {
 export function Stats({ p, s, open }: ScreenProps) {
   const sorted = [...s.games].sort((a, b) => b.minutes - a.minutes),
     max = Math.max(1, sorted[0]?.minutes ?? 1),
-    earned = s.trophies.filter((t) => t.earned),
+    trophiesKnown = s.mode === "demo" || s.games.some((g) => g.total > 0 || g.trophiesKnown === true),
+    earnedTotal = s.games.reduce((sum, g) => sum + g.earned, 0),
     time = s.games.reduce((sum, g) => sum + g.minutes, 0);
   const {focusedKey}=useFocus();
+  useNavigationSound(["stats-"],"",true,true);
   const active=sorted.slice(0,5).findIndex(g=>focusedKey==="stats-"+g.id);
   return (
     <>
@@ -657,7 +662,7 @@ export function Stats({ p, s, open }: ScreenProps) {
             Sua coleção
           </Label>
           <Label size={48} color={p.ink} bold style={{ marginTop: 18 }}>
-            {s.trophies.some((t) => t.stateKnown !== false) ? earned.length : "—"}
+            {s.mode !== "unavailable" && trophiesKnown ? earnedTotal : "—"}
           </Label>
           <Label size={18} color={p.muted}>
             troféus conquistados

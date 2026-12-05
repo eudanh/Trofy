@@ -8,7 +8,7 @@ import {useOriginalArtState} from "./original-art";
 import {photoHighlights} from "./photo-data";
 import {adjustPhotoFrame,initialPhotoFraming,photoImageFrame} from "./photo-framing";
 import {photoStyles} from "./preferences";
-import {useExperience} from "./experience";
+import {useExperience,useNavigationSound} from "./experience";
 import {art} from "./art";
 import {Box,Button,Icon,Label,Progress,TrophyArtwork,palettes} from "./ui";
 import nightFade from "./assets/cinema-night-bottom.png";
@@ -20,6 +20,7 @@ export function PhotoMode({game,s,background,close}:{game:Game;s:Snapshot;backgr
  const [frames,setFrames]=useState({ceramic:{...initialPhotoFraming},cinematic:{...initialPhotoFraming},editorial:{...initialPhotoFraming}});
  const committed=useRef({ceramic:{...initialPhotoFraming},cinematic:{...initialPhotoFraming},editorial:{...initialPhotoFraming}});
  const framing=frames[style];const {focus,focusedKey}=useFocus();
+ useNavigationSound(["photo-"],`${style}:${editing}`,!editing,true);
  function change(action:string){setFrames(old=>({...old,[style]:adjustPhotoFrame(old[style],action)}));}
  function toggleEditing(){if(!editing&&original.pending)return;if(editing)committed.current[style]={...framing};setEditing(!editing);}
  function cancel(){if(editing){setFrames(old=>({...old,[style]:{...committed.current[style]}}));setEditing(false);}else close();}

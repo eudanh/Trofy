@@ -1854,5 +1854,65 @@ export const cjkMessages: Readonly<Record<string, Record<"ko" | "zh-CN" | "ja", 
     "ko": "이전 버전이 열리면 다른 앱을 열거나 콘솔을 다시 시작하세요.",
     "zh-CN": "如果打开之前版本，请打开其他应用或重启主机。",
     "ja": "前のバージョンが開くときは、別のアプリを開くか本体を再起動してください。"
+  },
+  "Sons do aplicativo": {
+    "ko": "앱 사운드",
+    "zh-CN": "应用声音",
+    "ja": "アプリのサウンド"
+  },
+  "Retorno sonoro ao navegar, abrir e voltar no aplicativo.": {
+    "ko": "탐색, 열기 및 돌아가기 시 사운드를 재생합니다.",
+    "zh-CN": "导航、打开和返回时提供声音反馈。",
+    "ja": "移動・決定・戻る操作のサウンドを再生します。"
+  },
+  "Volume": {
+    "ko": "볼륨",
+    "zh-CN": "音量",
+    "ja": "音量"
+  },
+  "Use ← e → para ajustar a intensidade dos sons.": {
+    "ko": "← / → 로 사운드 크기를 조절하세요.",
+    "zh-CN": "使用 ← 和 → 调节声音大小。",
+    "ja": "← と → でサウンドの大きさを調整します。"
+  },
+  "Todas": {
+    "ko": "전체",
+    "zh-CN": "全部",
+    "ja": "すべて"
+  },
+  "Tema de Natal": {
+    "ko": "홀리데이 테마",
+    "zh-CN": "节日主题",
+    "ja": "ホリデーテーマ"
+  },
+  "TEMA DE NATAL": {
+    "ko": "홀리데이 테마",
+    "zh-CN": "节日主题",
+    "ja": "ホリデーテーマ"
+  },
+  "Neve caindo e gorro de Papai Noel na tela inicial.": {
+    "ko": "홈 화면에 눈과 산타 모자를 표시합니다.",
+    "zh-CN": "在主界面显示飘雪和圣诞帽。",
+    "ja": "ホーム画面に雪とサンタ帽を表示します。"
+  },
+  "Clima de Natal ativado": {
+    "ko": "홀리데이 테마가 켜졌습니다",
+    "zh-CN": "节日主题已开启",
+    "ja": "ホリデーテーマが有効です"
+  },
+  "Adicionamos neve caindo e o gorro de Papai Noel no Trofy. Se preferir o visual clássico, você pode desativar em Configurações → Interface.": {
+    "ko": "Trofy에 눈과 산타 모자가 추가되었습니다. 설정 → 인터페이스에서 끌 수 있습니다.",
+    "zh-CN": "Trofy 已开启飘雪和圣诞帽效果。可在设置 → 界面中关闭。",
+    "ja": "Trofyに雪とサンタ帽を追加しました。設定 → インターフェースでオフにできます。"
+  },
+  "Continuar": {
+    "ko": "계속",
+    "zh-CN": "继续",
+    "ja": "続ける"
+  },
+  "Desativar agora": {
+    "ko": "지금 끄기",
+    "zh-CN": "立即关闭",
+    "ja": "今すぐオフ"
   }
 };

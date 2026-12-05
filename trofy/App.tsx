@@ -46,7 +46,8 @@ import {
 import type { Page, ScreenProps } from "./screens";
 import {LibraryCarousel} from "./library-carousel";
 import {AlbumGallery} from "./album-gallery";
-import {cue,ExperienceProvider,useExperience,playSectionTone,playTone} from "./experience";
+import {cue,ExperienceProvider,useExperience,getHolidayMusicStartedAt,playIfQuiet,playSectionTone,playTone} from "./experience";
+import {SeasonalSnow} from "./seasonal-snow";
 import {Settings,type SettingsSection} from "./settings";
 import {PinEditorModal} from "./web-settings";
 import {MediaViewer} from "./media-viewer";
@@ -114,6 +115,7 @@ function TrofyApp() {
   });
   const updateAvailable=appUpdate.status.available||appUpdate.status.state==="ready";
   const showUpdatePopup=!opening&&!keyboard&&!image&&!trophy&&!pinEditorOpen&&page!=="settings"&&page!=="diagnostics"&&updateAvailable&&Boolean(appUpdate.status.latestVersion)&&appUpdate.status.latestVersion!==preferences.dismissedUpdateVersion&&appUpdate.status.state!=="applying";
+  const showHolidayNotice=!opening&&hydrated&&rawSnapshot.mode==="live"&&!showUpdatePopup&&!keyboard&&!image&&!trophy&&!pinEditorOpen&&page!=="settings"&&page!=="diagnostics"&&preferences.holidayTheme&&!preferences.holidayNoticeSeen;
   const snapshot=visibleCollection(rawSnapshot,preferences.hiddenGames);
   const p = palettes[theme];
   useEffect(()=>{
@@ -122,8 +124,13 @@ function TrofyApp() {
       if(focusedKey!=="update-popup-open"&&focusedKey!=="update-popup-later"){focus("update-popup-open");}
       return;
     }
+    if(showHolidayNotice){
+      pendingHeaderFocus.current=null;
+      if(focusedKey!=="holiday-popup-keep"&&focusedKey!=="holiday-popup-off"){focus("holiday-popup-keep");}
+      return;
+    }
     if(pendingHeaderFocus.current){focus(pendingHeaderFocus.current);pendingHeaderFocus.current=null;}
-  },[page,keyboard,selected?.id,detailTab,showUpdatePopup,focusedKey,focus]);
+  },[page,keyboard,selected?.id,detailTab,showUpdatePopup,showHolidayNotice,focusedKey,focus]);
   useLayoutEffect(()=>{
     if(splashExit)focus("nav-home");
   },[splashExit,focus]);
@@ -175,6 +182,8 @@ function TrofyApp() {
         // A small first view, never the entire collection. Broken or stalled
         // assets cannot hold the splash beyond this fixed preparation window.
         if(!ready&&Date.now()-shownAt<5000){reveal=setTimeout(revealWhenReady,75);return;}
+        const musicAt=loaded.mode==="live"?getHolidayMusicStartedAt():0;
+        if(musicAt>0&&Date.now()-musicAt<6300&&Date.now()-shownAt<7800){reveal=setTimeout(revealWhenReady,50);return;}
         setSplashExit(true);
         done = setTimeout(() => {
           if (active) setOpening(false);
@@ -188,8 +197,8 @@ function TrofyApp() {
       clearTimeout(done);
     };
   }, []);
-  function go(next: Page, options?: { settingsSection?: SettingsSection }) {
-    if(next!==page)playSectionTone(preferences.sound);
+  function go(next: Page, options?: { settingsSection?: SettingsSection; silent?: boolean }) {
+    if(next!==page&&!options?.silent)playIfQuiet(preferences.sound);
     if(next==="settings"){
       if(options?.settingsSection)setSettingsSection(options.settingsSection);
       else if(page!=="diagnostics")setSettingsSection("language");
@@ -206,15 +215,16 @@ function TrofyApp() {
     setTrophyPage(0);
     setKeyboard(false);
   }
-  function changeDetail(tab:string) {
+  function changeDetail(tab:string, fromPress = false) {
     const key="detail-"+tab;
     if(tab===detailTab){focus(key);return;}
+    if(fromPress)playSectionTone(cue.record);
     pendingHeaderFocus.current=key;
     setDetailTab(tab);
     setTrophyPage(0);
   }
   function open(g: Game, tab:string="Resumo") {
-    playTone(cue.record);
+    playSectionTone(cue.record);
     pendingHeaderFocus.current="detail-"+tab;
     setSelected(g);
     setDetailTab(tab);
@@ -242,15 +252,19 @@ function TrofyApp() {
       return true;
     }
     if (image) {
+      playSectionTone(cue.back);
       setImage(null);
+      setImageList([]);
       return true;
     }
-    if (trophy) { setTrophy(null); return true; }
+    if (trophy) { playSectionTone(cue.back); setTrophy(null); return true; }
     if (selected) {
+      playSectionTone(cue.back);
       setSelected(null);
       return true;
     }
     if (page === "games" && query) {
+      playSectionTone(cue.back);
       setQuery("");
       setGameFilter(false);
       setLibraryPage(0);
@@ -258,18 +272,19 @@ function TrofyApp() {
       return true;
     }
     if (page !== "home") {
-      go(page === "diagnostics" ? "settings" : "home");
+      playSectionTone(cue.back);
+      go(page === "diagnostics" ? "settings" : "home", { silent: true });
       return true;
     }
     return false;
   }
   function tabs(action: string) {
-    if (showUpdatePopup) return true;
+    if (showUpdatePopup || showHolidayNotice) return true;
     if (keyboard || image || trophy || opening) return false;
-    if(action==="touchpad"){go("settings");return true;}
+    if(action==="touchpad"){playSectionTone(cue.record);go("settings",{silent:true});return true;}
     if (action !== "l1" && action !== "r1") return false;
     if (selected) {
-      playTone(preferences.sound);
+      playSectionTone(preferences.sound);
       const current=detailTabs.findIndex(tab=>tab===detailTab);
       changeDetail(detailTabs[(current+(action==="r1"?1:2))%detailTabs.length]);
     } else {
@@ -285,8 +300,13 @@ function TrofyApp() {
     return true;
   }
   function openImage(memory: Memory, list?: Memory[]) {
+    playSectionTone(cue.record);
     setImage(memory);
     setImageList(list && list.length ? list : [memory]);
+  }
+  function openTrophy(item: Trophy) {
+    playSectionTone(cue.record);
+    setTrophy(item);
   }
   const props: ScreenProps = {
     p,
@@ -295,7 +315,7 @@ function TrofyApp() {
     open,
     show: openImage,
     updateAvailable,
-    inspect: setTrophy,
+    inspect: openTrophy,
     demo: () => setSnapshot(demoSnapshot),
     momentLimit,
     homeArt,
@@ -316,14 +336,20 @@ function TrofyApp() {
     pendingHeaderFocus.current=selected?`detail-${detailTab}`:page==="games"?"library-all":`nav-${page}`;
     focus(pendingHeaderFocus.current);
   }
+  function dismissHolidayNotice(disable: boolean) {
+    playSectionTone(disable ? cue.back : cue.record);
+    update(disable ? { holidayNoticeSeen: true, holidayTheme: false } : { holidayNoticeSeen: true });
+    pendingHeaderFocus.current = selected ? `detail-${detailTab}` : page === "games" ? "library-all" : `nav-${page}`;
+    focus(pendingHeaderFocus.current);
+  }
   function openUpdateFromPopup() {
-    playTone(cue.record);
+    playSectionTone(cue.record);
     if(appUpdate.status.latestVersion)update({dismissedUpdateVersion:appUpdate.status.latestVersion});
     pendingHeaderFocus.current=appUpdate.status.available||appUpdate.status.state==="ready"||appUpdate.status.state==="downloading"?"settings-update-action":"settings-update-check";
-    go("settings",{settingsSection:"update"});
+    go("settings",{settingsSection:"update",silent:true});
   }
   function settings() {
-    return <Settings p={p} games={rawSnapshot.games} initialSection={settingsSection} appUpdate={appUpdate} diagnostics={()=>go("diagnostics")} onOpenPinEditor={()=>setPinEditorOpen(true)}/>;
+    return <Settings p={p} games={rawSnapshot.games} initialSection={settingsSection} appUpdate={appUpdate} diagnostics={()=>go("diagnostics",{silent:true})} onOpenPinEditor={()=>setPinEditorOpen(true)}/>;
   }
   function content() {
     if (selected)
@@ -337,7 +363,7 @@ function TrofyApp() {
               gap: 16,
             }}
           >
-            <Button p={p} focusKey="detail-back" nextFocusDown={"detail-"+detailTab} onPress={() => setSelected(null)}>
+            <Button p={p} focusKey="detail-back" nextFocusDown={"detail-"+detailTab} onPress={() => { playSectionTone(cue.back); setSelected(null); }}>
               <Icon name="back" color={p.accent} />
               <Label color={p.accent}>Voltar</Label>
             </Button>
@@ -347,7 +373,7 @@ function TrofyApp() {
           </View>
           <Box y={56} w={500}>
             <SelectionRail p={p} selected={"detail-"+detailTab} showConfirmed choices={detailTabs.map(tab=>({
-              id:"detail-"+tab,label:tab,width:138,activate:()=>changeDetail(tab),
+              id:"detail-"+tab,label:tab,width:138,activate:()=>changeDetail(tab,true),
               navigation:{nextFocusUp:"detail-back",nextFocusDown:tab!==detailTab?"detail-"+tab:
                 tab==="Resumo"?"detail-summary-content":tab==="Troféus"?(selected.total||snapshot.trophies.some(t=>t.gameId===selected.id)?"trophy-filter-"+trophyFilter:"detail-Troféus"):memoryEntry??"detail-Memórias"}
             }))}/>
@@ -440,13 +466,14 @@ function TrofyApp() {
         </Footer>:null}
         {keyboard?<SearchKeyboard p={p} initial={query} submit={text=>{closeSearch();setQuery(text);go("games");}} close={closeSearch}
           shoulder={action=>{if(action==="l1"){closeSearch();goToTab("stats");}}}/>:null}
-        {trophy ? <TrophyDetail trophy={trophy} snapshot={snapshot} p={p} show={openImage} close={() => setTrophy(null)} /> : null}
+        {trophy ? <TrophyDetail trophy={trophy} snapshot={snapshot} p={p} show={openImage} close={() => { playSectionTone(cue.back); setTrophy(null); }} /> : null}
         {image ? (
           <MediaViewer
             initial={image}
             initialList={imageList}
             live={live}
             close={() => {
+              playSectionTone(cue.back);
               setImage(null);
               setImageList([]);
             }}
@@ -575,7 +602,7 @@ function TrofyApp() {
                         focusKey="update-popup-later"
                         label="Depois"
                         pressScale={0.97}
-                        onPress={() => { playTone(cue.key); dismissUpdatePopup(); }}
+                        onPress={() => { playSectionTone(cue.back); dismissUpdatePopup(); }}
                         nextFocusLeft="update-popup-open"
                         nextFocusRight="update-popup-later"
                         nextFocusUp="update-popup-later"
@@ -600,6 +627,89 @@ function TrofyApp() {
             </Box>
           );
         })() : null}
+        {!opening ? <SeasonalSnow active={!keyboard && !pinEditorOpen} /> : null}
+        {showHolidayNotice ? (
+          <Box w={1600} h={900} c="#0812249E" style={{ zIndex: 14 }}>
+            <FocusScope autoFocus trap onBack={() => { dismissHolidayNotice(false); return true; }} onAction={() => true}>
+              <Box
+                x={530}
+                y={300}
+                w={540}
+                h={300}
+                c={p.card}
+                style={{
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: p.line,
+                  paddingTop: 30,
+                  paddingBottom: 30,
+                  paddingLeft: 32,
+                  paddingRight: 32,
+                  justifyContent: "space-between",
+                }}
+              >
+                <View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <View style={{ width: 26, height: 26, borderRadius: 7, backgroundColor: "#D9383A", alignItems: "center", justifyContent: "center" }}>
+                      <TrofyMark size={16} />
+                    </View>
+                    <Label size={12} bold color={p.accent} style={{ letterSpacing: 1.4 }}>TEMA DE NATAL</Label>
+                  </View>
+                  <Label size={24} bold color={p.ink} style={{ marginTop: 14 }}>Clima de Natal ativado</Label>
+                  <Label size={16} color={p.muted} lines={3} style={{ marginTop: 10, lineHeight: 24 }}>
+                    Adicionamos neve caindo e o gorro de Papai Noel no Trofy. Se preferir o visual clássico, você pode desativar em Configurações → Interface.
+                  </Label>
+                </View>
+                <View style={{ flexDirection: "row", gap: 12 }}>
+                  <Button
+                    p={p}
+                    focusKey="holiday-popup-keep"
+                    label="Continuar"
+                    onPress={() => dismissHolidayNotice(false)}
+                    nextFocusLeft="holiday-popup-keep"
+                    nextFocusRight="holiday-popup-off"
+                    nextFocusUp="holiday-popup-keep"
+                    nextFocusDown="holiday-popup-keep"
+                    style={{
+                      flex: 1,
+                      height: 46,
+                      paddingTop: 0,
+                      paddingBottom: 0,
+                      borderRadius: 10,
+                      justifyContent: "center",
+                      backgroundColor: focusedKey === "holiday-popup-keep" ? p.accent : p.soft,
+                      borderColor: focusedKey === "holiday-popup-keep" ? p.accent : p.line,
+                    }}
+                  >
+                    <Label size={15} bold color={focusedKey === "holiday-popup-keep" ? "#FFFFFF" : p.ink}>Continuar</Label>
+                  </Button>
+                  <Button
+                    p={p}
+                    focusKey="holiday-popup-off"
+                    label="Desativar agora"
+                    onPress={() => dismissHolidayNotice(true)}
+                    nextFocusLeft="holiday-popup-keep"
+                    nextFocusRight="holiday-popup-off"
+                    nextFocusUp="holiday-popup-off"
+                    nextFocusDown="holiday-popup-off"
+                    style={{
+                      width: 196,
+                      height: 46,
+                      paddingTop: 0,
+                      paddingBottom: 0,
+                      borderRadius: 10,
+                      justifyContent: "center",
+                      backgroundColor: focusedKey === "holiday-popup-off" ? p.accent : p.card,
+                      borderColor: focusedKey === "holiday-popup-off" ? p.accent : p.line,
+                    }}
+                  >
+                    <Label size={15} bold color={focusedKey === "holiday-popup-off" ? "#FFFFFF" : p.ink}>Desativar agora</Label>
+                  </Button>
+                </View>
+              </Box>
+            </FocusScope>
+          </Box>
+        ) : null}
         {pinEditorOpen ? <PinEditorModal p={p} close={() => setPinEditorOpen(false)} /> : null}
         {opening ? <Opening ready={splashExit} motionEnabled={preferences.motion} showSlogan={hydrated}/> : null}
       </View>

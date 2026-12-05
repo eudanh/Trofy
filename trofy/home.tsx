@@ -1,13 +1,19 @@
-import { Image, Path, Svg, View } from "@ps5-react/core";
+import { Image, Path, Svg, View, useFocus, useNavigationEvents } from "@ps5-react/core";
 import { useState } from "react";
 import { useCollectionPage } from "./collection-pages";
 import { CollectionMetrics } from "./console-header";
+import { cue, playNavigationIfQuiet, playSectionTone, useExperience } from "./experience";
 import { highlightedTrophy, recentMemories } from "./home-data";
 import { Artwork, Box, Button, Empty, Icon, Label, MemoryTile, Progress, TrophyArtwork, tierColor, tierLabels } from "./ui";
 import { gameHours, percent, playedDate, trophyCount } from "./model";
 import type { ScreenProps } from "./screens";
 
 export function Home({ p, s, go, open, show, inspect, demo, momentLimit = 3, homeArt, homeMomentPage, setHomeMomentPage }: ScreenProps) {
+  const { preferences } = useExperience();
+  const { focusedKey } = useFocus();
+  useNavigationEvents(event => {
+    if (event.type === "move" && !focusedKey?.startsWith("nav-")) playNavigationIfQuiet(preferences.sound);
+  });
   const [localPage, setLocalPage] = useState(0);
   const momentPage = homeMomentPage ?? localPage;
   const setMomentPage = setHomeMomentPage ?? setLocalPage;
@@ -61,19 +67,19 @@ export function Home({ p, s, go, open, show, inspect, demo, momentLimit = 3, hom
         <Label translate={false} size={22} color={p.ink} bold lines={2} style={{ textAlign: "center", width: 290, marginTop: 10 }}>{trophy.title}</Label>
         <Label size={16} color={tierColor[trophy.tier]}>{tierLabels[trophy.tier]}</Label>
         <Label translate={false} size={15} color={p.muted} lines={2} style={{ width: 280, textAlign: "center" }}>{trophy.description}</Label>
-      </Button> : <Button p={p} onPress={() => go("trophies")} label="Ver conquistas" style={{ width: 336, height: 380, flexDirection: "column", justifyContent: "center", gap: 18 }}><Icon name="trophy" size={74} color={p.muted} /><Label size={23} bold color={p.ink}>Suas conquistas</Label><Label size={16} color={p.muted} style={{ width: 270, textAlign: "center" }}>Consulte os troféus disponíveis na sua coleção.</Label><Label size={17} color={p.accent}>Ver conquistas →</Label></Button>}
+      </Button> : <Button p={p} onPress={() => { playSectionTone(cue.record); go("trophies"); }} label="Ver conquistas" style={{ width: 336, height: 380, flexDirection: "column", justifyContent: "center", gap: 18 }}><Icon name="trophy" size={74} color={p.muted} /><Label size={23} bold color={p.ink}>Suas conquistas</Label><Label size={16} color={p.muted} style={{ width: 270, textAlign: "center" }}>Consulte os troféus disponíveis na sua coleção.</Label><Label size={17} color={p.accent}>Ver conquistas →</Label></Button>}
     </Box>
     <Box y={624} w={1600} h={238} c={p.card} style={{ borderTopLeftRadius: 30, borderTopRightRadius: 30 }}>
       <Box x={36} y={14} w={814}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 45 }}><Label size={15} bold color={p.ink}>MOMENTOS DOS ÚLTIMOS JOGOS</Label><View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>{pageCount > 1 ? <><Button p={p} onPress={() => setMomentPage((currentPage + pageCount - 1) % pageCount)} label="Momentos anteriores"><Icon name="back" size={18} color={p.accent} /></Button><Label size={13} color={p.muted}>{currentPage + 1}/{pageCount}</Label><Button p={p} onPress={() => setMomentPage((currentPage + 1) % pageCount)} label="Próximos momentos"><Icon name="arrow" size={18} color={p.accent} /></Button></> : null}<Button p={p} onPress={() => go("gallery")} label="Ver galeria"><Label size={15} color={p.accent}>Ver galeria</Label></Button></View></View>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 45 }}><Label size={15} bold color={p.ink}>MOMENTOS DOS ÚLTIMOS JOGOS</Label><View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>{pageCount > 1 ? <><Button p={p} onPress={() => setMomentPage((currentPage + pageCount - 1) % pageCount)} label="Momentos anteriores"><Icon name="back" size={18} color={p.accent} /></Button><Label size={13} color={p.muted}>{currentPage + 1}/{pageCount}</Label><Button p={p} onPress={() => setMomentPage((currentPage + 1) % pageCount)} label="Próximos momentos"><Icon name="arrow" size={18} color={p.accent} /></Button></> : null}<Button p={p} onPress={() => { playSectionTone(cue.record); go("gallery"); }} label="Ver galeria"><Label size={15} color={p.accent}>Ver galeria</Label></Button></View></View>
         <View style={{ flexDirection: "row", gap: 10 }}>
           {memories.map((m) => <MemoryTile key={m.id} p={p} memory={m} width={264} height={119} onPress={() => show(m, memories)} />)}
-          {!memories.length ? <Button p={p} onPress={() => go("gallery")} label="Explorar capturas locais" style={{ width: 804, height: 160, backgroundColor: p.bg, gap: 20, padding: 22 }}><Icon name="image" size={42} color={p.muted} /><View style={{ gap: 7, flex: 1 }}><Label size={21} color={p.ink}>Fotos e clipes da sua jornada</Label><Label size={16} color={p.muted}>{first.error && second.error ? "As prévias não estão disponíveis nesta sessão." : first.value && (second.value || !s.games[1]) ? "Nenhuma captura acessível nos dois últimos jogos." : "Explore a galeria de cada jogo."}</Label></View><Icon name="arrow" color={p.accent} /></Button> : null}
+          {!memories.length ? <Button p={p} onPress={() => { playSectionTone(cue.record); go("gallery"); }} label="Explorar capturas locais" style={{ width: 804, height: 160, backgroundColor: p.bg, gap: 20, padding: 22 }}><Icon name="image" size={42} color={p.muted} /><View style={{ gap: 7, flex: 1 }}><Label size={21} color={p.ink}>Fotos e clipes da sua jornada</Label><Label size={16} color={p.muted}>{first.error && second.error ? "As prévias não estão disponíveis nesta sessão." : first.value && (second.value || !s.games[1]) ? "Nenhuma captura acessível nos dois últimos jogos." : "Explore a galeria de cada jogo."}</Label></View><Icon name="arrow" color={p.accent} /></Button> : null}
         </View>
       </Box>
       <Box x={887} y={24} w={1} h={191} c={p.line} />
       <Box x={924} y={14} w={630}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 45 }}><Label size={16} bold color={p.ink} style={{ letterSpacing: 1 }}>SEUS JOGOS</Label><Button p={p} onPress={() => go("games")} label="Ver todos os jogos"><Label size={15} color={p.accent}>Ver jogos</Label><Icon name="arrow" size={18} color={p.accent} /></Button></View>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 45 }}><Label size={16} bold color={p.ink} style={{ letterSpacing: 1 }}>SEUS JOGOS</Label><Button p={p} onPress={() => { playSectionTone(cue.record); go("games"); }} label="Ver todos os jogos"><Label size={15} color={p.accent}>Ver jogos</Label><Icon name="arrow" size={18} color={p.accent} /></Button></View>
         <View style={{ flexDirection: "row", gap: 10 }}>{s.games.slice(0, 3).map((g) => <Button key={g.id} p={p} onPress={() => open(g)} label={`Ver registro: ${g.title}`} style={{ width: 202, padding: 4, flexDirection: "column", alignItems: "stretch", gap: 4 }}><Artwork game={g} width={194} height={119} radius={8} /><Label translate={false} size={16} color={p.ink} bold lines={1}>{g.title}</Label><Label size={13} color={p.muted}>{gameHours(g)}</Label></Button>)}</View>
       </Box>
     </Box>

@@ -54,6 +54,7 @@ function PairedApp() {
     return value;
   });
   const [catalog, setCatalog] = useState<WebCatalog | null>(() => ticket ? null : loadSessionCatalog());
+  const lastCatalogJson = useRef<string | null>(ticket ? null : (() => { try { return sessionStorage.getItem(SESSION_CATALOG_KEY); } catch { return null; } })());
   const [checking, setChecking] = useState(() => !catalog);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false), [unavailable,setUnavailable] = useState(false);
@@ -63,6 +64,9 @@ function PairedApp() {
   async function readCatalog(response: Response, signal: AbortSignal) {
     const data: WebCatalog = await response.json();
     if(!Array.isArray(data.games)||!Array.isArray(data.captures)||data.trophies!==undefined&&!Array.isArray(data.trophies))throw new Error("Invalid catalog");
+    const serialized = JSON.stringify(data);
+    if (serialized === lastCatalogJson.current) return;
+    lastCatalogJson.current = serialized;
     void preloadFirstImages(data);
     saveSessionCatalog(data);
     if (!signal.aborted) setCatalog(data);
@@ -81,6 +85,7 @@ function PairedApp() {
         const response=await observedFetch("/api/catalog",{cache:"no-store",signal:controller.signal},"catalog");
         if(stopped||controller.signal.aborted)return;
         if(response.status===401){
+          lastCatalogJson.current=null;
           saveSessionCatalog(null);
           setCatalog(null);
           setUnavailable(false);

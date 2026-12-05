@@ -68,7 +68,7 @@ int main(){
     add("badge-kept",8,0);assets["badge-kept"].request.kind="trophy";
     add("wall-retired",32,0);assets["wall-retired"].request.kind="background";
     add("current-wall",32,1);assets["current-wall"].request.kind="background";
-    assert(evict(24*1024*1024));assert(!assets.contains("cover-kept")&&assets.contains("badge-kept")&&assets.contains("wall-retired"));
+    assert(evict(24*1024*1024));assert(assets.contains("cover-kept")&&assets.contains("badge-kept")&&!assets.contains("wall-retired"));
     assert(bytes()+24*1024*1024<=cache_budget);
     trofy_release_artwork();
     add("pinned",80,1);add("cover-previously-seen",8,0);assets["cover-previously-seen"].request.kind="cover";

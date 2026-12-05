@@ -2,6 +2,8 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 namespace trofy {
@@ -13,6 +15,11 @@ ArtSource read_original_source(const Roots&,unsigned,const ArtRequest&,std::atom
 int open_web_capture(const Roots&,unsigned,const std::string&,std::uint64_t&);
 std::string web_capture_page(const Roots&,unsigned,const std::string&,const std::string&,
                              const std::string&,const std::string&);
+std::string web_recent_captures(const Roots&,unsigned,const std::vector<std::string>&,
+                                const std::map<std::string,std::string>&,
+                                const std::string&,std::size_t limit=36);
+std::string web_unlinked_captures(const Roots&,unsigned,const std::set<std::string>&,
+                                  const std::string&,std::size_t limit=36);
 #endif
 struct PageRequest {std::string game,kind,cursor;};
 std::string collect(const Roots&, unsigned profile, std::atomic<bool>& cancel, int budget_ms, const PageRequest& = {});

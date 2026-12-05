@@ -11,7 +11,7 @@ import {gameHours,normalized,percent} from "./model";
 import type {Game} from "./model";
 import {ringPath} from "./visual-geometry";
 import {PhotoMode} from "./photo-mode";
-import {playTone,playPhotoBlup,pulsePad,useExperience} from "./experience";
+import {cue,playTone,playSectionTone,playPhotoBlup,pulsePad,useExperience,useNavigationSound} from "./experience";
 
 import type {ScreenProps} from "./screens";
 import {useCollectionPage} from "./collection-pages";
@@ -20,6 +20,7 @@ type Props=ScreenProps&{onPhotoVisibilityChange?:(visible:boolean)=>void;index:n
 export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,setFilter,query,clearQuery,search,onPhotoVisibilityChange,updateAvailable}:Props){
  const {focus,focusedKey}=useFocus();const {preferences,update}=useExperience();
  const [actions,setActions]=useState<Game|null>(null),[photo,setPhoto]=useState<Game|null>(null);
+ useNavigationSound(["library-all","library-platinum","library-search","library-clear-search","action-"],`${filter}:${!!actions}`,!photo,true);
  const photoVisible=!!photo;
  useLayoutEffect(()=>{
   if(!photoVisible)return;
@@ -39,7 +40,15 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
  const feedbackSelection=useRef(selected?.id);
  function select(next:number){const n=Math.max(0,Math.min(next,list.length-1)),g=list[n];if(g&&feedbackSelection.current!==g.id){if(feedbackSelection.current){playTone(preferences.sound);pulsePad(preferences.haptic);}feedbackSelection.current=g.id;}setIndex(n);}
  useEffect(()=>{feedbackSelection.current=selected?.id;},[selected?.id]);
- useLayoutEffect(()=>{if(focusCover.current&&selected&&!actions&&!photo){focus(`library-cover-${pos}`);focusCover.current=false;}},[pos,selected?.id,actions,photo,focus]);
+ useLayoutEffect(()=>{
+  if(!focusCover.current||actions||photo)return;
+  if(selected){
+   if(focus(`library-cover-${pos}`))focusCover.current=false;
+  }else{
+   const fallback=query?"library-clear-search":filter?"library-platinum":"library-all";
+   if(focus(fallback)||focus("nav-games"))focusCover.current=false;
+  }
+ },[pos,selected?.id,actions,photo,query,filter,focus]);
  useEffect(()=>{const timer=setTimeout(()=>{for(const item of list.slice(start+8,start+16))prefetchArtwork("cover",item.id);},120);return()=>clearTimeout(timer);},[start,list.length,query,filter]);
  useEffect(()=>{if(photo||!selected)return;const timer=setTimeout(()=>prefetchArtwork("background",selected.id),400);return()=>clearTimeout(timer);},[selected?.id,photo]);
  useEffect(()=>{try{if(selected)globalThis.__trofyFeedback?.light(selected.id,preferences.light);}catch{}},[selected?.id,preferences.light]);
@@ -51,7 +60,7 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
   if(query)clearQuery();
   if(filter)setFilter(false);
  }
- function closeActions(){setActions(null);focusCover.current=true;}
+ function closeActions(){if(preferences.sound>=0)playSectionTone(cue.back);setActions(null);focusCover.current=true;}
  function openPhoto(game:Game){if(preferences.sound>=0)playPhotoBlup();setPhoto(game);setActions(null);}
  // The native focus manager routes D-pad movement before scope button actions.
  // Continue a blocked vertical step across the page boundary through its public event hook.
@@ -65,7 +74,7 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
    return true;
   }
   if(a==="square-hold"&&selected&&focusedKey?.startsWith("library-cover-")){setHoldProgress(null);if(preferences.haptic>=0)pulsePad(0);openPhoto(selected);return true;}
-  if(a==="square"&&selected&&focusedKey?.startsWith("library-cover-")){playTone(preferences.sound);setActions(selected);return true;}
+  if(a==="square"&&selected&&focusedKey?.startsWith("library-cover-")){if(preferences.sound>=0)playSectionTone(cue.record);setActions(selected);return true;}
   if(a==="triangle"){search();return true;}
   if(a==="l2"||a==="r2"){move(pos+(a==="r2"?8:-8));return true;}
   if(focusedKey?.startsWith("library-cover-")){
@@ -78,10 +87,10 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
  }}>
   <Box w={1600} h={900} c={p.card}>
    <ArtworkActivity active={!photo}>
-   <ConsoleHeader p={p} s={s} page="games" home={false} go={go} search={search} library updateAvailable={updateAvailable}/>
+   <ConsoleHeader p={p} s={s} page="games" home={false} go={go} search={search} library libraryTarget={list.length?`library-cover-${pos}`:"library-all"} updateAvailable={updateAvailable}/>
    <Box x={180} y={100} w={600}><Label size={39} bold color={p.ink}>Sua biblioteca</Label><Label size={18} color={p.muted} style={{marginTop:5}}>{list.length} jogos{query?` · “${query}”`:""}</Label></Box>
    <Box x={1044} y={129} w={450}><View style={{flexDirection:"row",gap:14}}>
-    <SelectionRail p={p} radius={24} height={49} gap={14} selected={filter?"library-platinum":"library-all"} choices={[
+    <SelectionRail p={p} distinctFocus radius={24} height={49} gap={14} selected={filter?"library-platinum":"library-all"} choices={[
      {id:"library-all",label:"Todos",width:84,activate:resetFilters,navigation:{nextFocusUp:"nav-games",nextFocusDown:list.length?"library-cover-"+pos:"library-all"}},
      {id:"library-platinum",label:"Platinados",width:126,activate:()=>{if(!filter){playTone(preferences.sound);setFilter(true);}},navigation:{nextFocusRight:"library-search",nextFocusUp:"nav-games",nextFocusDown:list.length?"library-cover-"+pos:"library-platinum"}}
     ]}/>
@@ -130,12 +139,19 @@ export function LibraryCarousel({p,s,go,open,openTrophies,index,setIndex,filter,
     <Box x={540} y={240} w={520} h={420} c={p.card} style={{padding:36,borderRadius:22}}><Label translate={false} size={27} bold color={p.ink} lines={2}>{actions.title}</Label><Label size={16} color={p.muted} style={{marginTop:10,marginBottom:24}}>Ações do jogo</Label>
      <Button p={p} focusKey="action-trophies" onPress={()=>{const g=actions;setActions(null);openTrophies(g);}}><Icon name="trophy" color={p.accent}/><Label color={p.ink}>Ver troféus</Label></Button>
      <Button p={p} focusKey="action-photo" onPress={()=>openPhoto(actions)}><Icon name="image" color={p.accent}/><Label color={p.ink}>Modo foto</Label></Button>
-     <Button p={p} focusKey="action-hide" onPress={()=>{update({hiddenGames:[...preferences.hiddenGames,actions.id]});setIndex(0);closeActions();}}><Icon name="close" color={p.muted}/><Label color={p.ink}>Ocultar este jogo no Trofy</Label></Button>
+     <Button p={p} focusKey="action-hide" onPress={()=>{
+      const hiddenAt=list.findIndex(g=>g.id===actions.id);
+      const at=hiddenAt>=0?hiddenAt:pos;
+      const remaining=list.length-1;
+      update({hiddenGames:[...preferences.hiddenGames,actions.id]});
+      setIndex(remaining>0?Math.min(at,remaining-1):0);
+      closeActions();
+     }}><Icon name="close" color={p.muted}/><Label color={p.ink}>Ocultar este jogo no Trofy</Label></Button>
      <Button p={p} onPress={closeActions}><Label color={p.muted}>Cancelar</Label></Button>
     </Box>
    </FocusScope></Box>:null}
    </ArtworkActivity>
-   {photo?<PhotoMode game={photo} s={s} close={()=>{setPhoto(null);focusCover.current=true;}}/>:null}
+   {photo?<PhotoMode game={photo} s={s} close={()=>{if(preferences.sound>=0)playSectionTone(cue.back);setPhoto(null);focusCover.current=true;}}/>:null}
 
   </Box>
  </FocusScope>;

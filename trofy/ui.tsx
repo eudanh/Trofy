@@ -78,6 +78,9 @@ const paths: Record<string, string> = {
   right: "m9 5 7 7-7 7",
   download: "M12 4v11m0 0-4-4m4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2",
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
+  eyeOff: "M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.5 10.5 0 0 1 12 5c5 0 9 4 10 7a11 11 0 0 1-3.3 4.6M6.6 6.6A11.3 11.3 0 0 0 2 12c1 3 5 7 10 7 1.6 0 3.1-.4 4.4-1.1",
+  telegram: "M21 4L3 11l6.5 2.5L18 7l-6 8.5V20l3.2-3.1L18.5 19z",
+  github: "M9 19c-4 1.2-4-2-6-2.5M15 21v-3.5a3.2 3.2 0 0 0-.9-2.5c3-.3 6.1-1.5 6.1-6.6a5.2 5.2 0 0 0-1.4-3.6 4.8 4.8 0 0 0-.1-3.6s-1.1-.4-3.7 1.4a12.8 12.8 0 0 0-6.7 0C5.7 1.4 4.6 1.8 4.6 1.8a4.8 4.8 0 0 0-.1 3.6 5.2 5.2 0 0 0-1.4 3.6c0 5.1 3.1 6.3 6.1 6.6a3.2 3.2 0 0 0-.9 2.5V21",
 };
 export function Icon({
   name,
@@ -471,7 +474,7 @@ export function TrophyStrip({
           </View>
           <View>
             <Label size={24} bold color={p.ink}>
-              {!incomplete && trophies.some((t) => t.stateKnown !== false) ? trophies.filter((t) => t.earned && t.tier === tier).length : "—"}
+              {trophies.some((t) => t.stateKnown !== false) ? trophies.filter((t) => t.earned && t.stateKnown !== false && t.tier === tier).length : "—"}
             </Label>
             <Label size={14} color={p.muted}>
               {tierLabels[tier]}

@@ -1,7 +1,7 @@
 import {memo,useEffect,useRef,useState} from "react";
 import {FocusScope,Image,View,useFocus} from "@ps5-react/core";
 import qrcode from "qrcode-generator";
-import {cue,isWebAddress,playTone,useExperience} from "./experience";
+import {cue,isWebAddress,playSectionTone,playTone,useExperience} from "./experience";
 import {Box,Button,Icon,Label,Panel,type Colors} from "./ui";
 import {TrofyMark} from "./brand";
 import {language} from "./i18n";
@@ -47,7 +47,7 @@ export function PinEditorModal({p,close}:{p:Colors;close:()=>void}){
  useEffect(()=>{focus("pin-key-5");},[focus]);
 
  function closeModal(){
-  playTone(cue.keyboardClose);
+  playSectionTone(cue.back);
   close();
   focus("settings-web-pin");
  }
@@ -233,7 +233,7 @@ export function WebSettings({p,onOpenPinEditor}:{p:Colors;onOpenPinEditor?:()=>v
     </View>
     <View style={{borderRadius:12,borderWidth:2,borderColor:pinFocused?"#082F6D":"transparent"}}>
      <Button p={p} focusKey="settings-web-pin" label="Alterar PIN" pressScale={.97}
-      onPress={()=>{playTone(cue.key);onOpenPinEditor?.();}}
+      onPress={()=>{playSectionTone(cue.record);onOpenPinEditor?.();}}
       nextFocusLeft="settings-web" nextFocusRight="settings-web-pin" nextFocusUp="settings-web-refresh" nextFocusDown="settings-web-pin"
       style={{height:50,justifyContent:"center",borderRadius:10,borderWidth:1,backgroundColor:pinFocused?p.accent:p.soft,borderColor:pinFocused?p.accent:p.line}}>
       <Icon name="settings" color={pinFocused?"#FFFFFF":p.ink}/>

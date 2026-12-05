@@ -30,7 +30,7 @@ if(__case==="trophy-controls"){
 if(__case==="feedback"||__case==="nav-sound"||__case==="photo-shortcut"||__case==="search-keyboard"){
  __qa.pulses=0;__qa.tones=0;
  __qa.lights=[];__qa.cues=[];
- globalThis.__trofyFeedback={photoOpen(){__qa.tones++;__qa.photoSounds=(__qa.photoSounds??0)+1;return true;},squareHold(enabled,haptics){__qa.squareEnabled=enabled;__qa.squareHaptics=haptics;},readPreferences(){return "{}";},savePreferences(value){__qa.padPrefs=JSON.parse(value);return true;},tone(id){__qa.tones++;__qa.cues.push(id);return true;},vibration(enabled){__qa.vibration=enabled;},pulse(){__qa.pulses++;return true;},light(id,enabled){__qa.lights.push({id,enabled});return false;}};
+ globalThis.__trofyFeedback={photoOpen(){__qa.tones++;__qa.photoSounds=(__qa.photoSounds??0)+1;return true;},squareHold(enabled,haptics){__qa.squareEnabled=enabled;__qa.squareHaptics=haptics;},readPreferences(){return '{"holidayNoticeSeen":true}';},savePreferences(value){__qa.padPrefs=JSON.parse(value);return true;},tone(id){__qa.tones++;__qa.cues.push(id);return true;},vibration(enabled){__qa.vibration=enabled;},pulse(){__qa.pulses++;return true;},light(id,enabled){__qa.lights.push({id,enabled});return false;}};
 }
 if(__case==="feedback")data.trophies.push({id:games[0].id+"-0000",gameId:games[0].id,title:"Platinum",description:"",tier:"platinum",earned:true,stateKnown:true});
 if(__case==="session-store"){
@@ -42,7 +42,7 @@ if(__case==="persistent-settings"){
  __qa.savedPreferences=[];__qa.earlyWrites=0;
  globalThis.__trofyFeedback={
   storageReady(){return ++readyChecks>=3;},
-  readPreferences(){return readyChecks>=3?' {"theme":"night","sound":3,"momentLimit":12}':"";},
+  readPreferences(){return readyChecks>=3?' {"theme":"night","sound":3,"momentLimit":12,"holidayNoticeSeen":true}':"";},
   savePreferences(value){if(readyChecks<3)__qa.earlyWrites++;__qa.savedPreferences.push(JSON.parse(value));state=1;polls=0;return false;},
   preferencesState(){if(state===1&&++polls>=3)state=2;return state;},
   tone(){return false;},pulse(){return false;},light(){return false;}
@@ -51,29 +51,29 @@ if(__case==="persistent-settings"){
 globalThis.__ps5ReactNative = { platform: "ps5", language:"pt-BR", exit() {}, pad: { state() { return { connected: true, buttons: 0 }; } } };
 if(__case==="web-settings"){
  __qa.webStarts=0;
- globalThis.__trofyFeedback={readPreferences(){return '{"language":"en","web":{"enabled":true,"automatic":true,"pin":"345678"}}';},savePreferences(){return true;},preferencesState(){return 2;},tone(){return false;},pulse(){return false;},light(){return false;}};
+ globalThis.__trofyFeedback={readPreferences(){return '{"language":"en","holidayNoticeSeen":true,"web":{"enabled":true,"automatic":true,"pin":"345678"}}';},savePreferences(){return true;},preferencesState(){return 2;},tone(){return false;},pulse(){return false;},light(){return false;}};
  globalThis.__trofyWeb={start(){__qa.webStarts++;},status(){return 'http://192.168.42.7:9111';},pin(){return '345678';},ticket(){return 'a'.repeat(32);},qrImage(side,modules){__qa.qr={side,modules};return 'pc-qr';}};
 }
 if(__case==="update-ui"){
  __qa.updateExited=false;
  __qa.updatePrefs={};
  globalThis.__ps5ReactNative.exit=()=>{__qa.updateExited=true;};
- globalThis.__trofyFeedback={readPreferences(){return '{}';},savePreferences(v){__qa.updatePrefs=JSON.parse(v);return true;},preferencesState(){return 2;},tone(){return false;},pulse(){return false;},light(){return false;}};
- let state={currentVersion:"0.3.46",state:"idle",available:false,latestVersion:"",sha256:"",size:0,bytesLoaded:0,bytesTotal:0,stagedVersion:"",notes:[],error:"",checkedAt:0,installKind:"exfat",targetName:"Trofy.exfat",targetCount:1,writable:true,freeBytes:500000000};
+ globalThis.__trofyFeedback={readPreferences(){return '{"holidayNoticeSeen":true}';},savePreferences(v){__qa.updatePrefs=JSON.parse(v);return true;},preferencesState(){return 2;},tone(){return false;},pulse(){return false;},light(){return false;}};
+ let state={currentVersion:"0.3.47",state:"idle",available:false,latestVersion:"",sha256:"",size:0,bytesLoaded:0,bytesTotal:0,stagedVersion:"",notes:[],error:"",checkedAt:0,installKind:"exfat",targetName:"Trofy.exfat",targetCount:1,writable:true,freeBytes:500000000};
  let actionRaw="",actionSeq=0,statusSeq=0,dlTicks=0;
  globalThis.__trofyUpdate={
   status(){return {busy:false,statusRaw:JSON.stringify(state),statusSeq,actionRaw,actionSeq};},
   refresh(){
    if(state.state==="downloading"){
     dlTicks++;
-    if(dlTicks>=2)state={...state,state:"ready",bytesLoaded:state.size,bytesTotal:state.size,stagedVersion:"0.3.47"};
+    if(dlTicks>=2)state={...state,state:"ready",bytesLoaded:state.size,bytesTotal:state.size,stagedVersion:"0.3.48"};
     else state={...state,bytesLoaded:Math.floor(state.size/2)};
     statusSeq++;
    }
    return true;
   },
   check(){
-   state={...state,state:"idle",available:true,latestVersion:"0.3.47",size:134217728,bytesTotal:134217728,notes:["Correção real no console"],checkedAt:1700000000};
+   state={...state,state:"idle",available:true,latestVersion:"0.3.48",size:134217728,bytesTotal:134217728,notes:["Correção real no console"],checkedAt:1700000000};
    statusSeq++;
    return true;
   },

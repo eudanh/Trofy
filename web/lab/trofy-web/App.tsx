@@ -269,8 +269,13 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
   const scroll = useRef<Record<string, number>>({});
   const trophyReturn = useRef("#trofeus");
   const gameReturn = useRef("#biblioteca");
-  const requestedGame = live && page === "galeria" && gameFilter !== "all" && games.some(game => game.id === gameFilter) ? gameFilter : "";
-  const album=useAlbumMedia(requestedGame,captures,!!requestedGame,media==="video");
+  const trophyGameFilter = useRef(page === "trofeus" ? gameFilter : "all");
+  if (page === "trofeus") trophyGameFilter.current = gameFilter;
+  const isUnlinked = gameFilter === "_unlinked";
+  const requestedGame = live && page === "galeria"
+    ? (isUnlinked ? "_unlinked" : gameFilter !== "all" && games.some(game => game.id === gameFilter) ? gameFilter : "")
+    : "";
+  const album=useAlbumMedia(requestedGame,isUnlinked?[]:captures,!!requestedGame,media==="video");
   const activeCaptures=requestedGame?album:undefined;
   useController();
   useLayoutEffect(() => {
@@ -310,20 +315,20 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
   if (sort === "hours") visibleGames.sort((a, b) => b.hours - a.hours);
   if (sort === "title") visibleGames.sort((a, b) => a.title.localeCompare(b.title, language));
   if (sort === "trophies") visibleGames.sort((a, b) => b.earned - a.earned);
-  const capturesForGame = requestedGame ? activeCaptures?.captures ?? [] : captures.filter(capture => gameFilter === "all" || gameFilter === capture.gameId);
+  const capturesForGame = requestedGame ? activeCaptures?.captures ?? [] : isUnlinked ? [] : captures.filter(capture => gameFilter === "all" || gameFilter === capture.gameId);
   const visibleCaptures = capturesForGame.filter(capture => media === "all" || media === capture.kind);
   const knownTimes = games.filter(game => game.timeKnown !== false && Number.isFinite(game.hours));
   const totalHours = knownTimes.length ? formatHours(knownTimes.reduce((total, game) => total + game.hours, 0), language) : "—";
   const totalTrophies = games.reduce((total, game) => total + game.earned, 0);
   const gameTitles = new Map(games.map(game => [game.id, game.title]));
-  const renderCapture = (capture: Capture) => <CaptureCard key={capture.id} capture={capture} redesign={redesign} gameTitle={gameTitles.get(capture.gameId)} open={() => setSelection({ capture })} />;
+  const captureLabel = (gameId: string) => gameId === "_unlinked" ? t("Fora de jogos") : gameTitles.get(gameId);
+  const renderCapture = (capture: Capture) => <CaptureCard key={capture.id} capture={capture} redesign={redesign} gameTitle={captureLabel(capture.gameId)} open={() => setSelection({ capture })} />;
   const trophies = catalog.trophies ?? [];
   const openedTrophy = trophies.find(trophy => trophy.id === route.id);
   const openedGame = games.find(game => game.id === (page === "trofeu" ? openedTrophy?.gameId : route.id));
   const featuredTrophy = trophies.filter(trophy => trophy.gameId === featured?.id && unlocked(trophy) && trophy.earnedAt)
     .sort((a, b) => (b.earnedAt ?? "").localeCompare(a.earnedAt ?? ""))[0];
   const latest = captures.slice(0, 3);
-  if (redesign) latest.sort((a, b) => Number(b.kind === "video") - Number(a.kind === "video"));
   const selectionTrophies = selection
     ? "game" in selection ? trophies.filter(trophy => trophy.gameId === selection.game.id)
       : trophies.filter(trophy => trophy.gameId === selection.capture.gameId && selection.capture.trophyIds?.includes(trophy.id))
@@ -349,7 +354,7 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
     <main className={redesign ? "layout" : "layout app-layout"} ref={content}>
       {page==="diagnostico"&&<DiagnosticsPage/>}
       {visited.has("trofeus") && <div hidden={page !== "trofeus"}>
-        <TrophyBrowser catalog={catalog} gameFilter={page === "trofeus" ? gameFilter : "all"} />
+        <TrophyBrowser catalog={catalog} gameFilter={trophyGameFilter.current} />
       </div>}
       {page === "trofeu" && (openedTrophy && openedGame
         ? <TrophyDetail key={openedTrophy.id} trophy={openedTrophy} game={openedGame} catalog={catalog}
@@ -420,7 +425,7 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
         {redesign ? <h1 className="stitch-sr-only">{t("Galeria")}</h1> : <div className="intro"><p className="eyebrow">{t("Momentos da coleção")}</p><h1>{t("Galeria")}</h1><p className="muted">{t("Veja suas capturas e salve as que quiser guardar.")}</p></div>}
         <div className="toolbar gallery-toolbar">
           <div className="filters" role="group" aria-label={t("Tipo de mídia")}>{([{ id: "all", label: "Todas" }, { id: "photo", label: "Fotos" }, { id: "video", label: "Clipes" }] as const).map(filter => <button key={filter.id} aria-pressed={media === filter.id} onClick={() => setMedia(filter.id)}>{t(filter.label)}{redesign && <span className="filter-count">{filter.id === "all" ? capturesForGame.length : capturesForGame.filter(capture => capture.kind === filter.id).length}</span>}</button>)}</div>
-          <select value={gameFilter} onChange={event => goToGallery(event.target.value)} aria-label={t("Filtrar mídias por jogo")}><option value="all">{t("Todos os jogos")}</option>{games.map(game => <option key={game.id} value={game.id}>{game.title}</option>)}</select>
+          <select value={gameFilter} onChange={event => goToGallery(event.target.value)} aria-label={t("Filtrar mídias por jogo")}><option value="all">{t("Todos os jogos")}</option><option value="_unlinked">{t("Fora de jogos")}</option>{games.map(game => <option key={game.id} value={game.id}>{game.title}</option>)}</select>
         </div>
         {(!requestedGame || activeCaptures?.status === "ready" || visibleCaptures.length > 0) &&
           <p className="results muted" aria-live="polite">{t(live && gameFilter === "all"
@@ -439,7 +444,7 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
     </main>
     {selection && <Details key={"game" in selection ? "game:"+selection.game.id : "capture:"+selection.capture.id} selection={selection} redesign={redesign} live={live && !demo} trophies={selectionTrophies}
       mediaCount={"game" in selection ? captures.filter(capture => capture.gameId === selection.game.id).length : 0}
-      captureGameTitle={"capture" in selection ? gameTitles.get(selection.capture.gameId) : undefined}
+      captureGameTitle={"capture" in selection ? captureLabel(selection.capture.gameId) : undefined}
       close={() => setSelection(current => current === selection ? null : current)} showGallery={id => {
       setSelection(current => current === selection ? null : current);
       setMedia("all");

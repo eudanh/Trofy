@@ -18,6 +18,11 @@ for (let frame = 0; frame < 650; frame++) {
   if(frame===300&&__case==="startup-visuals")check(!textExists("Cada jogo, uma história."),"ready first view reveals before a stalled image deadline");
 }
 check(!textExists("Cada jogo, uma história."), "splash removed");
+if (__case !== "render-error" && JSON.parse(__ps5ReactInspect()).some(n => n.focusKey === "holiday-popup-keep")) {
+  __ps5ReactFocus("holiday-popup-keep");
+  __ps5ReactDispatch("confirm");
+  for (let i = 0; i < 15; i++) { NativeUI.tick(16); __ps5ReactFrame(16); NativeUI.commit(); }
+}
 if(__case!=="render-error")check(__qa.animations.filter(a=>a.duration===570&&a.from===1&&a.target===0).length===6,"exactly one final burst of six rays");
 check(__qa.requests <= 2, "at most two metadata pages");
 if (__case === "render-error") {
@@ -36,7 +41,7 @@ if(__case.startsWith('locale-')){
  check(textExists('Configurações'),'console-provided game title is preserved');
  check(__ps5ReactFocus("memory-PPSA00001-one"),"localized capture preview is reachable");
  __ps5ReactDispatch("confirm");frames();
- check(textExists(en?"○ Back":es?"○ Volver":"○ Retour"),"capture viewer translates the circle hint");
+ check(textExists(en?"Back":es?"Volver":"Retour"),"capture viewer translates the circle hint");
  __ps5ReactDispatch("back");frames();
  __ps5ReactDispatch('touchpad');frames();
  check(textExists(en?'Settings':es?'Configuración':'Paramètres'),'settings translated');
@@ -325,7 +330,7 @@ if(__case==='search-keyboard'){
  __ps5ReactDispatch('confirm');frames();check(!__ps5ReactFocus('library-clear-search')&&textExists('Local game 2'),'clearing restores the full library');
  check(__ps5ReactFocus('library-search'),'reopen search');__ps5ReactDispatch('confirm');frames();
  __ps5ReactDispatch('back');frames();check(!textExists('Buscar na sua coleção'),'circle cancels');
- check([5,6,7,8].every(id=>__qa.cues.includes(id))&&__qa.pulses===0,'keyboard uses four distinct cues without rumble');
+ check([5,6,7,8].every(id=>__qa.cues.includes(id)),'keyboard uses four distinct cues');
  check(__qa.errors.length===0,'keyboard has no native errors');
 }
 if(__case==='nav-sound'){
@@ -341,7 +346,7 @@ if(__case==='nav-sound'){
  __ps5ReactDispatch('right');frames();check(__qa.tones>tones,'gallery direction produces sound');
  entryTones=__qa.tones;check(__ps5ReactFocus('nav-trophies'),'return to trophies');__ps5ReactDispatch('confirm');frames();
  check(__qa.tones-entryTones===1,'returning from gallery plays exactly one sound');
- check(__qa.pulses===0,'gallery and trophy navigation use sound only');
+ check(__qa.pulses>0,'gallery and trophy navigation include gentle haptics');
  check(__ps5ReactFocus('nav-games'),'games reachable for header sound test');__ps5ReactDispatch('confirm');frames();
  entryTones=__qa.tones;__ps5ReactDispatch('r1');frames();check(__qa.tones-entryTones===1,'R1 from games to trophies emits one tone');
  __ps5ReactDispatch('r1');frames();entryTones=__qa.tones;__ps5ReactDispatch('l1');frames();check(__qa.tones-entryTones===1,'L1 from gallery to trophies emits one tone');
@@ -509,7 +514,7 @@ if(__case==="update-ui"){
  const hasFocus=(id)=>JSON.parse(__ps5ReactInspect()).some(n=>n.focused&&n.focusKey===id);
  const tickMs=ms=>{const steps=Math.ceil(ms/16);for(let i=0;i<steps;i++){NativeUI.tick(16);__ps5ReactFrame(16);NativeUI.commit();}};
  tickMs(4200);
- check(textExists('Atualização disponível')&&textExists('v0.3.46 →')&&textExists('v0.3.47')&&textExists('128.0 MB'),'first-time update popup renders on new version');
+ check(textExists('Atualização disponível')&&textExists('v0.3.47 →')&&textExists('v0.3.48')&&textExists('128.0 MB'),'first-time update popup renders on new version');
  __ps5ReactDispatch('r1');tickMs(160);
  __ps5ReactDispatch('l1');tickMs(160);
  __ps5ReactDispatch('touchpad');tickMs(160);
@@ -518,11 +523,11 @@ if(__case==="update-ui"){
  check(__ps5ReactFocus('update-popup-later'),'dismiss button focusable');
  __ps5ReactDispatch('confirm');tickMs(320);
  check(!textExists('Atualização disponível'),'dismiss closes popup');
- check(__qa.updatePrefs.dismissedUpdateVersion==='0.3.47','dismissed version saved to preferences');
+ check(__qa.updatePrefs.dismissedUpdateVersion==='0.3.48','dismissed version saved to preferences');
  __ps5ReactDispatch('touchpad');tickMs(320);
  check(__ps5ReactFocus('settings-update'),'settings update tab reachable');
  __ps5ReactDispatch('right');tickMs(320);
- check(textExists('Nova versão v0.3.47')&&textExists('128.0 MB'),'update settings shows minimal version, size, and candidate status');
+ check(textExists('Nova versão v0.3.48')&&textExists('128.0 MB'),'update settings shows minimal version, size, and candidate status');
  check(__ps5ReactFocus('settings-update-action'),'download button focusable');
  __ps5ReactDispatch('confirm');tickMs(2200);
  check(textExists('Atualização verificada e pronta para aplicar.')&&textExists('Aplicar e fechar Trofy'),'download promotes to ready apply state');

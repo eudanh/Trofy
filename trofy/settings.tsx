@@ -1,10 +1,10 @@
 import {SelectionRail,Slide} from "./selection";
-import {FocusScope,Image,Path,Svg,View,useFocus} from "@ps5-react/core";
-import {useEffect,useState} from "react";
+import {FocusScope,Image,Path,Svg,View,useFocus,useNavigationEvents} from "@ps5-react/core";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import type {Game} from "./model";
 import {Artwork,Box,Button,Icon,Label,Panel} from "./ui";
 import type {Colors} from "./ui";
-import {useExperience,cue,playTone} from "./experience";
+import {useExperience,cue,playTone,playSectionTone,setFeedbackVolume,useNavigationSound} from "./experience";
 import type {LanguagePreference} from "./i18n";
 import telegramQr from "./assets/telegram-trofyapp.png";
 import githubQr from "./assets/github-trofy.png";
@@ -14,7 +14,7 @@ import {UpdateSettings} from "./update-settings";
 import {useAppUpdate,type AppUpdateController} from "./update";
 import {LanguageFlag} from "./language-flags";
 const appVersion=config.version.split(".").map(Number).join(".");
-const sections=[["language","Idioma","settings"],["web","Acesso web","network"],["update","Atualização","download"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","bookmark"],["telegram","Telegram","bookmark"],["github","GitHub","bookmark"]] as const;
+const sections=[["language","Idioma","globe"],["web","Acesso web","network"],["update","Atualização","download"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","eyeOff"],["telegram","Telegram","telegram"],["github","GitHub","github"]] as const;
 export type SettingsSection=(typeof sections)[number][0];
 
 export function Settings({p,diagnostics,games=[],initialSection="language",appUpdate,onOpenPinEditor}:{p:Colors;diagnostics:()=>void;games?:Game[];initialSection?:SettingsSection;appUpdate?:AppUpdateController;onOpenPinEditor?:()=>void}){
@@ -43,15 +43,45 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
  const [section,setSection]=useState<SettingsSection>(initialSection);
  useEffect(()=>{setSection(initialSection);},[initialSection]);
  const {focus,focusedKey}=useFocus();
+ useNavigationSound(["settings-","restore-"],section,true,true);
  const hidden=[...preferences.hiddenGames].reverse(),count=Math.max(1,Math.ceil(hidden.length/4));
  const page=Math.min(hiddenPage,count-1),shown=hidden.slice(page*4,page*4+4);
+ const pendingHiddenFocus=useRef<string|null>(null);
+ useLayoutEffect(()=>{
+  if(section!=="hidden"){pendingHiddenFocus.current=null;return;}
+  if(!pendingHiddenFocus.current)return;
+  if(focus(pendingHiddenFocus.current))pendingHiddenFocus.current=null;
+ },[section,page,shown.join(","),focus]);
  const restoreKey=(id:string)=>`restore-${id}`;
  const hiddenPager=page>0?"settings-hidden-previous":count>1?"settings-hidden-next":undefined;
  const showUpdateAction=activeUpdate.status.state==="downloading"||activeUpdate.status.state==="ready"||(activeUpdate.supported&&activeUpdate.status.available&&activeUpdate.status.state!=="applying");
  const right={web:"settings-web-refresh",update:showUpdateAction?"settings-update-action":"settings-update-check",language:`settings-language-${preferences.language}`,controller:"settings-vibration",interface:"settings-reduced-motion",hidden:shown[0]?`restore-${shown[0]}`:"settings-hidden",telegram:"settings-telegram",github:"settings-github"};
+ const lastVolumeStep=useRef(0);
+ const stepVolume=(delta:number)=>{
+  const now=Date.now();
+  if(now-lastVolumeStep.current<60)return;
+  lastVolumeStep.current=now;
+  const next=Math.max(1,Math.min(10,preferences.soundVolume+delta));
+  setFeedbackVolume(true,next);
+  if(next!==preferences.soundVolume)update({soundVolume:next});
+  playSectionTone(3);
+ };
+ useNavigationEvents(event=>{
+  if(focusedKey!=="settings-volume"||!preferences.soundEnabled)return;
+  if(event.type!=="blocked"&&event.type!=="move")return;
+  if(event.direction==="left")stepVolume(-1);
+  else if(event.direction==="right")stepVolume(1);
+ });
  return <FocusScope onBack={()=>{
   if(!focusedKey||sections.some(([id])=>focusedKey===`settings-${id}`)||focusedKey==="settings-diagnostics")return false;
+  playSectionTone(cue.back);
   return focus(`settings-${section}`);
+ }} onAction={(a:string)=>{
+  if(focusedKey==="settings-volume"&&preferences.soundEnabled){
+   if(a==="left"){stepVolume(-1);return true;}
+   if(a==="right"){stepVolume(1);return true;}
+  }
+  return false;
  }}>
   <View style={{flexDirection:"row",alignItems:"center",gap:12}}>
   <Label size={32} bold color={p.ink}>Configurações</Label>
@@ -60,7 +90,7 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
   <Panel y={60} w={268} h={585} p={p}>
    <Box x={14} y={14} w={240}>
     <SelectionRail p={p} vertical height={53} gap={6} selected={"settings-"+section} choices={sections.map(([id,title,icon],index)=>({
-      id:"settings-"+id,label:title,width:240,onFocus:()=>setSection(id),activate:()=>focus(right[id]),
+      id:"settings-"+id,label:title,width:240,onFocus:()=>setSection(id),activate:()=>{if(right[id]!=="settings-"+id)playSectionTone(cue.record);focus(right[id]);},
       navigation:{nextFocusLeft:"settings-"+id,nextFocusRight:right[id],nextFocusDown:index+1<sections.length?"settings-"+sections[index+1][0]:"settings-diagnostics"},
       render:(ink,active)=><View style={{width:216,flexDirection:"row",alignItems:"center",gap:10}}>
        <Icon name={icon} color={active?"#FFFFFF":p.muted}/><Label size={19} bold={active} color={ink} style={{flex:1}}>{title}</Label>
@@ -70,7 +100,7 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
     }))}/>
    </Box>
    <Box x={14} y={506} w={240}>
-    <Button p={p} focusKey="settings-diagnostics" label="Diagnóstico de leitura" onPress={diagnostics}
+    <Button p={p} focusKey="settings-diagnostics" label="Diagnóstico de leitura" onPress={()=>{playSectionTone(cue.record);diagnostics();}}
      nextFocusUp="settings-github" nextFocusLeft="settings-diagnostics" nextFocusDown="settings-diagnostics" nextFocusRight="settings-diagnostics" style={{height:61}}>
      <Icon name="activity" color={p.muted}/><Label size={17} color={p.ink}>Diagnóstico de leitura</Label>
     </Button>
@@ -103,15 +133,23 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
      {preferences.language==="auto"?<Icon name="check" size={16} color={focusedKey==="settings-language-auto"?"#FFFFFF":p.accent}/>:null}
     </Button>
    </View>
-   <View style={{marginTop:20,gap:12}}>
-    {[0,1,2,3,4].map(row=><View key={row} style={{flexDirection:"row",gap:16}}>
-     {[0,1].map(col=>{
-      const index=row*2+col;
-      const [value,nativeName,subtitle]=gridLanguages[index];
-      const id="settings-language-"+value;
-      const active=focusedKey===id;
-      const chosen=preferences.language===value;
-      return <Button key={value} p={p} focusKey={id} label={nativeName} onPress={()=>{playTone(cue.key);update({language:value});}}
+   <View style={{marginTop:20,position:"relative",width:942,height:5*66+4*12}}>
+    {gridLanguages.map(([value],index)=>{
+     const row=Math.floor(index/2),col=index%2,chosen=preferences.language===value;
+     return <Box key={"bg-"+value} x={col*479} y={row*78} w={463} h={66} c={chosen?p.soft:p.bg}
+      style={{borderRadius:12,borderWidth:1,borderColor:chosen?p.accent:p.line}}/>;
+    })}
+    {(()=>{
+     const focusedIdx=gridLanguages.findIndex(([value])=>focusedKey==="settings-language-"+value);
+     return <Slide rect={{x:(focusedIdx>=0?focusedIdx%2:0)*479,y:Math.floor(Math.max(0,focusedIdx)/2)*78,width:463,height:66}} radius={12} color={p.accent} layer={1} visible={focusedIdx>=0}/>;
+    })()}
+    {gridLanguages.map(([value,nativeName,subtitle],index)=>{
+     const row=Math.floor(index/2),col=index%2;
+     const id="settings-language-"+value;
+     const active=focusedKey===id;
+     const chosen=preferences.language===value;
+     return <Box key={value} x={col*479} y={row*78} w={463} h={66} style={{zIndex:2}}>
+      <Button p={p} focusKey={id} label={nativeName} onPress={()=>{playTone(cue.key);update({language:value});}}
        nextFocusLeft={col===1?"settings-language-"+gridLanguages[index-1][0]:"settings-language"}
        nextFocusRight={col===0?"settings-language-"+gridLanguages[index+1][0]:id}
        nextFocusUp={row>0?"settings-language-"+gridLanguages[index-2][0]:"settings-language-auto"}
@@ -125,8 +163,8 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
         paddingRight:16,
         borderRadius:12,
         gap:14,
-        backgroundColor:active?p.accent:chosen?p.soft:p.bg,
-        borderColor:active?"#082F6D":chosen?p.accent:p.line,
+        backgroundColor:"transparent",
+        borderWidth:0,
        }}>
        <LanguageFlag language={value} size={38}/>
        <View style={{flex:1,gap:2}}>
@@ -134,9 +172,9 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
         <Label size={13} color={active?"#DCE8FF":chosen?p.accent:p.muted}>{subtitle}</Label>
        </View>
        {chosen?<Icon name="check" color={active?"#FFFFFF":p.accent} size={18}/>:null}
-      </Button>;
-     })}
-    </View>)}
+      </Button>
+     </Box>;
+    })}
    </View>
    <Label size={14} color={p.muted} style={{marginTop:18}}>{saving?"Salvando alterações...":stored?"Alterações salvas nesta instalação":"Alterações apenas nesta sessão"}</Label>
   </Box></Panel>}
@@ -157,11 +195,21 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
   {section==="interface"&&<Panel w={998} h={585} p={p}>
    <Box x={26} y={24} w={946}>
     <Label size={27} bold color={p.ink}>Interface</Label>
-    <View style={{marginTop:24}}>
-     <Box w={946} h={104} c={p.bg} style={{borderRadius:10,borderWidth:1,borderColor:p.line}}/>
-     <Slide rect={{x:0,y:0,width:946,height:104}} radius={10} color={p.accent} layer={1} visible={focusedKey==="settings-reduced-motion"}/>
+    <View style={{marginTop:24,gap:12}}>
+     {(preferences.soundEnabled?[0,116,232,348]:[0,116,232]).map(y=><Box key={y} y={y} w={946} h={104} c={p.bg} style={{borderRadius:10,borderWidth:1,borderColor:p.line}}/>)}
+     <Slide rect={{x:0,y:focusedKey==="settings-holiday"?(preferences.soundEnabled?348:232):focusedKey==="settings-volume"?232:focusedKey==="settings-sound"?116:0,width:946,height:104}} radius={10} color={p.accent} layer={1} visible={focusedKey==="settings-reduced-motion"||focusedKey==="settings-sound"||focusedKey==="settings-volume"||focusedKey==="settings-holiday"}/>
      <SettingToggle p={p} id="settings-reduced-motion" icon="image" title="Reduzir animações" description="Diminui o movimento do teclado e da tela de abertura."
-      enabled={!preferences.motion} change={()=>update({motion:!preferences.motion})} section="interface"/>
+      enabled={!preferences.motion} change={()=>update({motion:!preferences.motion})} section="interface" down="settings-sound"/>
+     <SettingToggle p={p} id="settings-sound" icon="activity" title="Sons do aplicativo" description="Retorno sonoro ao navegar, abrir e voltar no aplicativo."
+      enabled={preferences.soundEnabled} change={()=>{
+       const next=!preferences.soundEnabled;
+       setFeedbackVolume(next,preferences.soundVolume);
+       update({soundEnabled:next});
+       if(next)playSectionTone(3);
+      }} section="interface" up="settings-reduced-motion" down={preferences.soundEnabled?"settings-volume":"settings-holiday"}/>
+     {preferences.soundEnabled?<VolumeRow p={p} level={preferences.soundVolume} onPress={()=>playSectionTone(3)}/>:null}
+     <SettingToggle p={p} id="settings-holiday" icon="bookmark" title="Tema de Natal" description="Neve caindo e gorro de Papai Noel na tela inicial."
+      enabled={preferences.holidayTheme} change={()=>update({holidayTheme:!preferences.holidayTheme,holidayNoticeSeen:true})} section="interface" up={preferences.soundEnabled?"settings-volume":"settings-sound"} down="settings-holiday"/>
     </View>
    </Box>
   </Panel>}
@@ -210,16 +258,35 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
     <Label size={23} bold color={p.ink}>Jogos ocultos</Label>
     <Label size={15} color={p.muted} style={{marginTop:4}}>Ficam fora da coleção, das estatísticas e das memórias. Restaure para mostrar novamente.</Label>
    </Box>
+   {shown.map((id,i)=><Box key={"bg-"+id} x={24} y={98+i*90} w={950} h={80} c={p.bg} style={{borderRadius:12,borderWidth:1,borderColor:p.line}}/>)}
+   {(()=>{
+    const focusedHidden=shown.findIndex(id=>focusedKey===restoreKey(id));
+    return <Slide rect={{x:24,y:98+Math.max(0,focusedHidden)*90,width:950,height:80}} radius={12} color={p.accent} layer={1} visible={focusedHidden>=0}/>;
+   })()}
    {shown.map((id,i)=>{
     const game=games.find(g=>g.id===id);
     const key=restoreKey(id);
-    return <Box key={id} x={24} y={98+i*90} w={950} h={80}>
+    const active=focusedKey===key;
+    return <Box key={id} x={24} y={98+i*90} w={950} h={80} style={{zIndex:2}}>
      <Button p={p} focusKey={key} label={`Mostrar novamente ${game?.title??id}`} nextFocusLeft="settings-hidden" nextFocusRight={key}
       nextFocusUp={i>0?restoreKey(shown[i-1]):key} nextFocusDown={i+1<shown.length?restoreKey(shown[i+1]):hiddenPager??key}
-      onPress={()=>{focus("settings-hidden");update({hiddenGames:hidden.filter(item=>item!==id)});}} style={{height:80,width:950,padding:8,gap:16,backgroundColor:p.bg,borderColor:p.line}}>
+      onPress={()=>{
+       const nextHidden=hidden.filter(item=>item!==id);
+       if(!nextHidden.length){
+        pendingHiddenFocus.current="settings-hidden";
+        setHiddenPage(0);
+       }else{
+        const globalTarget=Math.min(page*4+i,nextHidden.length-1);
+        const nextPage=Math.floor(globalTarget/4);
+        pendingHiddenFocus.current=restoreKey(nextHidden[globalTarget]);
+        if(nextPage!==hiddenPage)setHiddenPage(nextPage);
+       }
+       playSectionTone(cue.record);
+       update({hiddenGames:preferences.hiddenGames.filter(item=>item!==id)});
+      }} style={{height:80,width:950,padding:8,gap:16,backgroundColor:"transparent",borderWidth:0}}>
       {game?<Artwork game={game} width={64} height={64}/>:<View style={{width:64,height:64,borderRadius:10,backgroundColor:"#293A50",alignItems:"center",justifyContent:"center"}}><Icon name="game" color="#B7C9DD" size={36}/></View>}
-      <View style={{flex:1,gap:5}}><Label translate={false} size={18} bold color={p.ink} lines={2}>{game?.title??id}</Label></View>
-      <View style={{flexDirection:"row",gap:8,alignItems:"center",paddingRight:12}}><Label size={16} bold color={p.accent}>Restaurar</Label><Icon name="right" color={p.accent} size={17}/></View>
+      <View style={{flex:1,gap:5}}><Label translate={false} size={18} bold color={active?"#FFFFFF":p.ink} lines={2}>{game?.title??id}</Label></View>
+      <View style={{flexDirection:"row",gap:8,alignItems:"center",paddingRight:12}}><Label size={16} bold color={active?"#FFFFFF":p.accent}>Restaurar</Label><Icon name="right" color={active?"#FFFFFF":p.accent} size={17}/></View>
      </Button>
     </Box>;
    })}
@@ -243,6 +310,36 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
       </View>
      </Box>
  </FocusScope>;
+}
+
+function VolumeRow({p,level,onPress}:{p:Colors;level:number;onPress:()=>void}){
+ const {focusedKey}=useFocus();
+ const active=focusedKey==="settings-volume";
+ const ink=active?"#FFFFFF":p.ink,muted=active?"#E9F2FF":p.muted;
+ return <Button p={p} focusKey="settings-volume" label="Volume" onPress={onPress}
+  nextFocusLeft="settings-volume" nextFocusRight="settings-volume" nextFocusUp="settings-sound" nextFocusDown="settings-holiday"
+  style={{height:104,paddingLeft:18,paddingRight:18,gap:16,backgroundColor:"transparent",borderWidth:0,zIndex:2}}>
+  <View style={{width:50,height:50,borderRadius:12,backgroundColor:p.soft,alignItems:"center",justifyContent:"center"}}><Icon name="activity" size={25} color={p.accent}/></View>
+  <View style={{flex:1,gap:6}}>
+   <Label size={21} bold color={ink}>Volume</Label>
+   <Label size={16} color={muted} lines={2}>Use ← e → para ajustar a intensidade dos sons.</Label>
+  </View>
+  <View style={{flexDirection:"row",alignItems:"center",gap:10}}>
+   <Icon name="left" size={18} color={level>1?(active?"#FFFFFF":p.accent):(active?"#FFFFFF55":p.line)}/>
+   <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
+    {[1,2,3,4,5,6,7,8,9,10].map(step=>{
+     const filled=step<=level;
+     return <View key={step} style={{
+      width:14,
+      height:12+step*2,
+      borderRadius:4,
+      backgroundColor:filled?(active?"#FFFFFF":p.accent):(active?"#FFFFFF3D":p.soft),
+     }}/>;
+    })}
+   </View>
+   <Icon name="right" size={18} color={level<10?(active?"#FFFFFF":p.accent):(active?"#FFFFFF55":p.line)}/>
+  </View>
+ </Button>;
 }
 
 function SettingToggle({p,id,icon,title,description,enabled,change,section,up=id,down=id}:{

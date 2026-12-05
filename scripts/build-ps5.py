@@ -152,7 +152,7 @@ shared=framework/'native/shared'
 sources=[ROOT/'native/trofy_host.cpp',ROOT/'native/read_only_api.cpp',framework/'native/ps5/time_compat.c',shared/'gl_presenter.cpp',shared/'js_heap.cpp',shared/'damage_tracker.cpp',generated/'assets.generated.c',build/'bundle.c',hui/'src/platform/ps5/display_egl.cpp',hui/'src/platform/ps5/pad.cpp',hui/'src/platform/ps5/system.cpp',hui/'src/core/input.cpp',build/'app_heap.c',ROOT/'native/runtime_shims.c',native/'app_crt.cpp',native/'app_cpp_runtime.cpp',ROOT/'native/collector.cpp',reader/'sqlite3.c',reader/'sha256.c']
 includes=[reader,hui/'src',shared,framework/'native/ps5',generated,gl/'include',er/'engine/include',er/'bridges/quickjs',er/'backends/software',er/'engine/text',deps/'quickjsSource']
 sources.extend([ROOT/'native/artwork.cpp',ROOT/'native/startup_artwork.cpp',ROOT/'native/demand_artwork.cpp'])
-sources.extend([ROOT/'native/persistent_store.cpp',ROOT/'native/feedback.cpp',hui/'src/audio/mixer.cpp',hui/'src/platform/ps5/audio_out.cpp'])
+sources.extend([ROOT/'native/persistent_store.cpp',ROOT/'native/feedback.cpp',ROOT/'native/holiday_music_data.c',hui/'src/audio/mixer.cpp',hui/'src/platform/ps5/audio_out.cpp'])
 sources.append(ROOT/'native/json_number.c')
 definitions=next(line.split('=',1)[1] for line in (cross/'bridge/engine/CMakeFiles/embedded-react.dir/flags.make').read_text().splitlines() if line.startswith('C_DEFINES ='))
 objects=[]
