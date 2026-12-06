@@ -42,6 +42,11 @@ extern "C" int trofy_store_dup(int);
 #define unlinkat trofy_store_unlinkat
 #define renameat trofy_store_renameat
 #define dup trofy_store_dup
+struct KernelNotifyRequest {
+    char reserved[45];
+    char message[3075];
+};
+extern "C" int sceKernelSendNotificationRequest(int device,KernelNotifyRequest* req,std::size_t size,int blocking);
 #endif
 
 namespace trofy {
@@ -169,9 +174,10 @@ bool lowercase_hex64(const std::string& s,std::string& out) {
 
 bool valid_filename_component(const std::string& name) {
     if(name.empty()||name.size()>128||name=="."||name==".."||name[0]=='.')return false;
+    if(name.front()==' '||name.back()==' ')return false;
     if(name.find('/')!=name.npos||name.find('\\')!=name.npos||name.find("..")!=name.npos)return false;
     for(unsigned char c:name){
-        if(!(std::isalnum(c)||c=='.'||c=='-'||c=='_'))return false;
+        if(!(std::isalnum(c)||c=='.'||c=='-'||c=='_'||c==' '||c=='('||c==')'))return false;
     }
     return true;
 }
@@ -225,6 +231,76 @@ struct HomebrewScan {
     std::uint64_t free_bytes=0;
 };
 
+std::string query_shadowmount_active_filename() {
+    long status=0;
+    char* body=nullptr;
+    std::size_t len=0;
+    int rc=trofy_shadowmount_request("/api/v1/games/info","{\"title_id\":\"PPSA09111\"}",2500,&status,&body,&len);
+    std::string text;
+    if(body){text.assign(body,len);std::free(body);}
+    if(rc!=0||text.empty())return {};
+    auto root=Json::parse(text,nullptr,false);
+    if(!root.is_object())return {};
+    std::string path;
+    if(root.contains("path")&&root["path"].is_string())path=root["path"].get<std::string>();
+    else if(root.contains("game")&&root["game"].is_object()&&root["game"].contains("path")&&root["game"]["path"].is_string()){
+        path=root["game"]["path"].get<std::string>();
+    }
+    while(!path.empty()&&path.back()=='/')path.pop_back();
+    auto slash=path.rfind('/');
+    if(slash==path.npos||slash+1>=path.size())return {};
+    std::string parent=path.substr(0,slash);
+    if(parent!="/data/homebrew"&&!parent.ends_with("/homebrew"))return {};
+    std::string fname=path.substr(slash+1);
+    return is_safe_homebrew_exfat_name(fname)?fname:std::string{};
+}
+
+int query_shadowmount_image_mounted(const std::string& target_name) {
+    long status=0;
+    char* body=nullptr;
+    std::size_t len=0;
+    int rc=trofy_shadowmount_request("/api/v1/images","{}",4000,&status,&body,&len);
+    std::string text;
+    if(body){text.assign(body,len);std::free(body);}
+    if(rc!=0||text.empty())return -1;
+    auto root=Json::parse(text,nullptr,false);
+    const Json* arr=nullptr;
+    if(root.is_array())arr=&root;
+    else if(root.is_object()&&root.contains("images")&&root["images"].is_array())arr=&root["images"];
+    else if(root.is_object()&&root.contains("data")&&root["data"].is_array())arr=&root["data"];
+    if(!arr)return -1;
+    const std::string suffix="/"+target_name;
+    for(const auto& item:*arr){
+        if(!item.is_object())continue;
+        std::string p=item.value("path","");
+        if(p.empty())p=item.value("source_path","");
+        while(!p.empty()&&p.back()=='/')p.pop_back();
+        if(p=="/data/homebrew/"+target_name||(p.size()>suffix.size()&&p.ends_with(suffix))){
+            if(item.value("mounted",false)||item.value("state","")=="mounted")return 1;
+        }
+    }
+    return 0;
+}
+
+bool has_valid_staged_ready(int hb_dir,std::uint64_t expected_size,const std::string& expected_sha,const std::string& recorded_sha) {
+    if(hb_dir<0||expected_size<min_exfat_bytes||expected_sha.size()!=64)return false;
+    FD ready(openat(hb_dir,".trofy-update.ready",O_RDONLY|O_NOFOLLOW|O_CLOEXEC));
+    if(ready.n<0||!verify_exfat_fd(ready.n))return false;
+    struct stat st{};
+    if(fstat(ready.n,&st)<0||!S_ISREG(st.st_mode)||static_cast<std::uint64_t>(st.st_size)!=expected_size)return false;
+    if(recorded_sha==expected_sha)return true;
+    std::string actual_sha;
+    return compute_fd_sha256(ready.n,expected_size,actual_sha)&&actual_sha==expected_sha;
+}
+
+#ifndef TROFY_UPDATER_TEST
+void send_ps5_notification(const std::string& text) {
+    KernelNotifyRequest req{};
+    std::snprintf(req.message,sizeof(req.message),"%s",text.c_str());
+    (void)sceKernelSendNotificationRequest(0,&req,sizeof(req),0);
+}
+#endif
+
 HomebrewScan scan_homebrew(int hb_dir) {
     HomebrewScan scan;
     if(hb_dir<0)return scan;
@@ -258,6 +334,13 @@ HomebrewScan scan_homebrew(int hb_dir) {
     closedir(dir);
     std::sort(exfats.begin(),exfats.end());
     scan.target_count=static_cast<unsigned>(exfats.size()+(has_folder?1:0));
+    if(exfats.size()>1&&!has_folder){
+        std::string active=query_shadowmount_active_filename();
+        if(!active.empty()&&std::find(exfats.begin(),exfats.end(),active)!=exfats.end()){
+            exfats={active};
+            scan.target_count=1;
+        }
+    }
     if(exfats.size()==1&&!has_folder){
         scan.install_kind="exfat";
         scan.target_name=exfats[0];
@@ -283,10 +366,7 @@ void save_state(int udir,const Json& state) {
 }
 
 std::string resolve_target_filename(const std::string& current_name,const std::string& new_version) {
-    if(current_name.size()>=17&&current_name.rfind("Trofy-PPSA09111-",0)==0&&current_name.ends_with(".exfat")
-       &&!new_version.empty()&&new_version.size()<=24){
-        return "Trofy-PPSA09111-"+new_version+".exfat";
-    }
+    (void)new_version;
     return current_name;
 }
 
@@ -486,6 +566,11 @@ std::string update_status_json(const std::string& current_version) {
             state["stagedVersion"]="";
             state["stagedSha256"]="";
             save_state(udir.n,state);
+            cur_state="idle";
+        }else if(cur_state=="applied"&&!is_newer_version(state.value("appliedVersion",""),current_version)){
+            state["state"]="idle";
+            save_state(udir.n,state);
+            cur_state="idle";
         }
     }
     if(udir.n>=0&&cur_state=="downloading"){
@@ -532,7 +617,7 @@ std::string update_check_json(const std::string& current_version,const std::stri
         return format_status(current_version,state,scan);
     }
     bool newer=is_newer_version(parsed.version,current_version);
-    bool already_staged=state.value("state","")=="ready"&&state.value("stagedSha256","")==parsed.sha256;
+    bool already_staged=newer&&has_valid_staged_ready(hb.n,parsed.size,parsed.sha256,state.value("stagedSha256",""));
     state["latestVersion"]=parsed.version;
     state["url"]=parsed.url;
     state["sha256"]=parsed.sha256;
@@ -541,7 +626,13 @@ std::string update_check_json(const std::string& current_version,const std::stri
     state["available"]=newer;
     state["checkedAt"]=static_cast<std::uint64_t>(std::time(nullptr));
     state["error"]="";
-    if(!already_staged){
+    if(already_staged){
+        state["state"]="ready";
+        state["bytesLoaded"]=parsed.size;
+        state["bytesTotal"]=parsed.size;
+        state["stagedVersion"]=parsed.version;
+        state["stagedSha256"]=parsed.sha256;
+    }else{
         state["state"]="idle";
         state["bytesLoaded"]=0ULL;
         state["bytesTotal"]=parsed.size;
@@ -705,10 +796,39 @@ std::string update_begin_apply(const std::string& current_version,std::string* s
     return Json{{"applying",true}}.dump();
 }
 
+#ifndef TROFY_UPDATER_TEST
+static std::string format_installed_notification(const std::string& lang,const std::string& version) {
+    if(lang=="pt-BR")return "Trofy v"+version+" instalada! Já pode abrir o Trofy.";
+    if(lang=="es")return "¡Trofy v"+version+" instalada! Ya puedes abrir Trofy.";
+    if(lang=="fr")return "Trofy v"+version+" installée ! Vous pouvez ouvrir Trofy.";
+    if(lang=="de")return "Trofy v"+version+" installiert! Du kannst Trofy jetzt öffnen.";
+    if(lang=="it")return "Trofy v"+version+" installata! Ora puoi aprire Trofy.";
+    if(lang=="ru")return "Trofy v"+version+" установлена! Можно открыть Trofy.";
+    if(lang=="ko")return "Trofy v"+version+" 설치 완료! 이제 Trofy를 열 수 있습니다.";
+    if(lang=="zh-CN")return "Trofy v"+version+" 已安装！现在可以打开 Trofy。";
+    if(lang=="ja")return "Trofy v"+version+" をインストールしました！Trofyを開けます。";
+    return "Trofy v"+version+" installed! You can open Trofy now.";
+}
+
+static std::string format_failed_notification(const std::string& lang,const std::string& code) {
+    if(lang=="pt-BR")return "Trofy: falha ao aplicar atualização ("+code+").";
+    if(lang=="es")return "Trofy: error al aplicar la actualización ("+code+").";
+    if(lang=="fr")return "Trofy : échec de la mise à jour ("+code+").";
+    if(lang=="de")return "Trofy: Update fehlgeschlagen ("+code+").";
+    if(lang=="it")return "Trofy: aggiornamento non riuscito ("+code+").";
+    if(lang=="ru")return "Trofy: ошибка обновления ("+code+").";
+    if(lang=="ko")return "Trofy: 업데이트 적용 실패 ("+code+").";
+    if(lang=="zh-CN")return "Trofy：更新失败（"+code+"）。";
+    if(lang=="ja")return "Trofy: 更新の適用に失敗しました ("+code+")。";
+    return "Trofy: update failed ("+code+").";
+}
+#endif
+
 void update_finish_apply(const std::string& current_version,const std::string& target_name,
                          const std::string& final_name,const std::string& staged_sha256,
-                         const std::string& staged_version,unsigned delay_ms) {
-    (void)current_version;(void)staged_version;
+                         const std::string& staged_version,unsigned delay_ms,
+                         const std::string& language) {
+    (void)current_version;
     if(delay_ms)usleep(delay_ms*1000u);
     FD udir(open_update_dir(true));
     FD hb(open_homebrew_dir());
@@ -716,57 +836,82 @@ void update_finish_apply(const std::string& current_version,const std::string& t
     FD lock_fd(openat(udir.n,"lock",O_CREAT|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600));
     if(lock_fd.n<0||flock(lock_fd.n,LOCK_EX|LOCK_NB)!=0)return;
     Json state=load_state(udir.n);
-    auto fail=[&](const std::string& code){
-        state["state"]="error";
+    auto fail=[&](const std::string& code,bool keep_ready){
+        state["state"]=keep_ready?"ready":"error";
         state["error"]=code;
         save_state(udir.n,state);
+#ifndef TROFY_UPDATER_TEST
+        send_ps5_notification(format_failed_notification(language,code));
+#else
+        (void)language;
+#endif
     };
     FD ready(openat(hb.n,".trofy-update.ready",O_RDONLY|O_NOFOLLOW|O_CLOEXEC));
     std::string actual_sha;
     if(ready.n<0||!verify_exfat_fd(ready.n)||!compute_fd_sha256(ready.n,0,actual_sha)||actual_sha!=staged_sha256){
-        fail("UPDATE:STAGE_VERIFY_FAILED");return;
+        fail("UPDATE:STAGE_VERIFY_FAILED",false);return;
     }
     close(ready.n);ready.n=-1;
+
+    int mounted_state=query_shadowmount_image_mounted(target_name);
+    bool sm_reachable=(mounted_state>=0);
     long sm_unmount_status=0;
     bool sm_unmounted=false;
-    for(int attempt=0;attempt<6;attempt++){
-        sm_unmount_status=0;
-        if(trofy_shadowmount_post("/api/v1/games/unmount","{\"title_id\":\"PPSA09111\"}",2500,&sm_unmount_status)==0){
+    for(unsigned waited=0;waited<25000u;waited+=700u){
+        long st=0;
+        if(trofy_shadowmount_post("/api/v1/games/unmount","{\"title_id\":\"PPSA09111\"}",3000,&st)==0){
+            sm_unmount_status=st;
             sm_unmounted=true;
-            break;
+            sm_reachable=true;
+        }else if(st>0){
+            sm_unmount_status=st;
+            sm_reachable=true;
         }
-        if(sm_unmount_status==0)break;
-        if(sm_unmount_status!=409&&sm_unmount_status!=503&&sm_unmount_status!=500)break;
-        usleep(500*1000u);
+        mounted_state=query_shadowmount_image_mounted(target_name);
+        if(mounted_state>=0)sm_reachable=true;
+        if(mounted_state==0)break;
+        if(mounted_state==-1&&(!sm_reachable||sm_unmounted))break;
+        usleep(700*1000u);
     }
-    if(sm_unmounted)usleep(400*1000u);
+    if(mounted_state==1){
+        fail("UPDATE:IMAGE_BUSY",true);return;
+    }
+    if(sm_unmounted||mounted_state==0)usleep(500*1000u);
+
     (void)unlinkat(hb.n,".trofy-update.bak",0);
     int backup_rc=-1;
     for(int attempt=0;attempt<10;attempt++){
         backup_rc=renameat(hb.n,target_name.c_str(),hb.n,".trofy-update.bak");
         if(backup_rc==0)break;
         if(errno!=EBUSY&&errno!=ETXTBSY&&errno!=EAGAIN)break;
-        usleep(300*1000u);
+        usleep(400*1000u);
     }
     if(backup_rc!=0){
-        fail("DISK:BACKUP_FAILED:"+std::to_string(errno));return;
+        fail("DISK:BACKUP_FAILED:"+std::to_string(errno),true);return;
     }
-    if(renameat(hb.n,".trofy-update.ready",hb.n,final_name.c_str())!=0){
+    const std::string& dst_name=final_name.empty()?target_name:final_name;
+    if(renameat(hb.n,".trofy-update.ready",hb.n,dst_name.c_str())!=0){
         int rep_err=errno;
         (void)renameat(hb.n,".trofy-update.bak",hb.n,target_name.c_str());
-        fail("DISK:REPLACE_FAILED:"+std::to_string(rep_err));return;
+        fail("DISK:REPLACE_FAILED:"+std::to_string(rep_err),true);return;
     }
     (void)unlinkat(hb.n,".trofy-update.bak",0);
     (void)fsync(hb.n);
+
     std::string sm_state="unavailable";
-    if(sm_unmounted||sm_unmount_status>0){
+    if(sm_reachable){
         long sm_scan_status=0,sm_mount_status=0;
-        const bool sm_scanned=(trofy_shadowmount_post("/api/v1/scan","{\"reset_attempts\":true}",4000,&sm_scan_status)==0);
+        bool sm_scanned=(trofy_shadowmount_post("/api/v1/scan","{\"reset_attempts\":true}",5000,&sm_scan_status)==0);
+        if(!sm_scanned)sm_scanned=(trofy_shadowmount_post("/api/v1/scan","{}",5000,&sm_scan_status)==0);
         bool sm_mounted=false;
         for(int attempt=0;attempt<10;attempt++){
-            usleep(750*1000u);
+            usleep(700*1000u);
             sm_mount_status=0;
             if(trofy_shadowmount_post("/api/v1/games/mount","{\"title_id\":\"PPSA09111\",\"mode\":\"ro\"}",4000,&sm_mount_status)==0){
+                sm_mounted=true;
+                break;
+            }
+            if(query_shadowmount_image_mounted(dst_name)==1){
                 sm_mounted=true;
                 break;
             }
@@ -787,5 +932,8 @@ void update_finish_apply(const std::string& current_version,const std::string& t
     state["stagedSha256"]="";
     state["error"]="";
     save_state(udir.n,state);
+#ifndef TROFY_UPDATER_TEST
+    send_ps5_notification(format_installed_notification(language,staged_version));
+#endif
 }
 }

@@ -23,6 +23,8 @@ int trofy_update_http_download(const char* url,const char* user_agent,trofy_http
                                trofy_http_progress_fn progress,void* progress_ctx,
                                trofy_http_cancel_fn cancel,void* cancel_ctx,trofy_http_result_t* result);
 int trofy_shadowmount_post(const char* path,const char* json_body,unsigned int timeout_ms,long* out_status);
+int trofy_shadowmount_request(const char* path,const char* json_body,unsigned int timeout_ms,long* out_status,
+                              char** out_body,size_t* out_len);
 
 #ifdef __cplusplus
 }

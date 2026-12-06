@@ -17,7 +17,7 @@ const appVersion=config.version.split(".").map(Number).join(".");
 const sections=[["language","Idioma","globe"],["web","Acesso web","network"],["update","Atualização","download"],["controller","Controle","game"],["interface","Interface","image"],["hidden","Jogos ocultos","eyeOff"],["telegram","Telegram","telegram"],["github","GitHub","github"]] as const;
 export type SettingsSection=(typeof sections)[number][0];
 
-export function Settings({p,diagnostics,games=[],initialSection="language",appUpdate,onOpenPinEditor}:{p:Colors;diagnostics:()=>void;games?:Game[];initialSection?:SettingsSection;appUpdate?:AppUpdateController;onOpenPinEditor?:()=>void}){
+export function Settings({p,diagnostics,games=[],initialSection="language",appUpdate,onOpenPinEditor,onRequestApply}:{p:Colors;diagnostics:()=>void;games?:Game[];initialSection?:SettingsSection;appUpdate?:AppUpdateController;onOpenPinEditor?:()=>void;onRequestApply?:()=>void}){
  const {preferences,update,stored,saving}=useExperience();
  const fallbackUpdate=useAppUpdate({
   currentVersion:appVersion,
@@ -108,7 +108,7 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
   </Panel>
   <Box x={292} y={60} w={998} h={585}>
   {section==="web"&&<WebSettings p={p} onOpenPinEditor={onOpenPinEditor}/>}
-  {section==="update"&&<UpdateSettings p={p} appUpdate={activeUpdate}/>}
+  {section==="update"&&<UpdateSettings p={p} appUpdate={activeUpdate} onRequestApply={onRequestApply}/>}
   {section==="language"&&<Panel w={998} h={585} p={p}><Box x={28} y={24} w={942}>
    <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"flex-start"}}>
     <View>
@@ -312,13 +312,13 @@ export function Settings({p,diagnostics,games=[],initialSection="language",appUp
  </FocusScope>;
 }
 
-function VolumeRow({p,level,onPress}:{p:Colors;level:number;onPress:()=>void}){
+function VolumeRow({p,level,onPress,rowHeight=104}:{p:Colors;level:number;onPress:()=>void;rowHeight?:number}){
  const {focusedKey}=useFocus();
  const active=focusedKey==="settings-volume";
  const ink=active?"#FFFFFF":p.ink,muted=active?"#E9F2FF":p.muted;
  return <Button p={p} focusKey="settings-volume" label="Volume" onPress={onPress}
   nextFocusLeft="settings-volume" nextFocusRight="settings-volume" nextFocusUp="settings-sound" nextFocusDown="settings-holiday"
-  style={{height:104,paddingLeft:18,paddingRight:18,gap:16,backgroundColor:"transparent",borderWidth:0,zIndex:2}}>
+  style={{height:rowHeight,paddingLeft:18,paddingRight:18,gap:16,backgroundColor:"transparent",borderWidth:0,zIndex:2}}>
   <View style={{width:50,height:50,borderRadius:12,backgroundColor:p.soft,alignItems:"center",justifyContent:"center"}}><Icon name="activity" size={25} color={p.accent}/></View>
   <View style={{flex:1,gap:6}}>
    <Label size={21} bold color={ink}>Volume</Label>
@@ -342,8 +342,8 @@ function VolumeRow({p,level,onPress}:{p:Colors;level:number;onPress:()=>void}){
  </Button>;
 }
 
-function SettingToggle({p,id,icon,title,description,enabled,change,section,up=id,down=id}:{
- p:Colors;id:string;icon:string;title:string;description:string;enabled:boolean;change:()=>void;section:string;up?:string;down?:string;
+function SettingToggle({p,id,icon,title,description,enabled,change,section,up=id,down=id,rowHeight=104}:{
+ p:Colors;id:string;icon:string;title:string;description:string;enabled:boolean;change:()=>void;section:string;up?:string;down?:string;rowHeight?:number;
 }){
  const {focusedKey}=useFocus();
  const active=focusedKey===id;
@@ -351,7 +351,7 @@ function SettingToggle({p,id,icon,title,description,enabled,change,section,up=id
  const state=enabled?"Ativada":"Desativada";
  return <Button p={p} focusKey={id} label={title+" · "+state} onPress={change}
   nextFocusLeft={`settings-${section}`} nextFocusRight={id} nextFocusUp={up} nextFocusDown={down}
-  style={{height:104,paddingLeft:18,paddingRight:18,gap:16,backgroundColor:"transparent",borderWidth:0,zIndex:2}}>
+  style={{height:rowHeight,paddingLeft:18,paddingRight:18,gap:16,backgroundColor:"transparent",borderWidth:0,zIndex:2}}>
   <View style={{width:50,height:50,borderRadius:12,backgroundColor:p.soft,alignItems:"center",justifyContent:"center"}}><Icon name={icon} size={25} color={p.accent}/></View>
   <View style={{flex:1,gap:6}}>
    <Label size={21} bold color={ink}>{title}</Label>

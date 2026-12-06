@@ -3,7 +3,7 @@ import { cue, playTone } from "./experience";
 import { Box, Button, Icon, Label, Panel, type Colors } from "./ui";
 import { formatMegabytes, updateErrorMessageKey, type AppUpdateController } from "./update";
 
-export function UpdateSettings({ p, appUpdate }: { p: Colors; appUpdate: AppUpdateController }) {
+export function UpdateSettings({ p, appUpdate, onRequestApply }: { p: Colors; appUpdate: AppUpdateController; onRequestApply?: () => void }) {
   const { focusedKey } = useFocus();
   const { status, supported } = appUpdate;
   const st = status.state;
@@ -71,7 +71,10 @@ export function UpdateSettings({ p, appUpdate }: { p: Colors; appUpdate: AppUpda
   const onAction = () => {
     playTone(cue.key);
     if (downloading) appUpdate.cancelDownload();
-    else if (ready) appUpdate.applyUpdate();
+    else if (ready) {
+      if (onRequestApply) onRequestApply();
+      else appUpdate.applyUpdate();
+    }
     else if (canDownload) appUpdate.startDownload();
   };
 

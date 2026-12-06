@@ -89,6 +89,7 @@ function TrofyApp() {
   const localSnapshot = useRef<Snapshot>(emptySnapshot);
   const [photoVisible,setPhotoVisible]=useState(false);
   const [pinEditorOpen,setPinEditorOpen]=useState(false);
+  const [confirmApplyOpen,setConfirmApplyOpen]=useState(false);
   const [libraryPage, setLibraryPage] = useState(0);
   const [homeMomentPage, setHomeMomentPage] = useState(0);
   const [page, setPage] = useState<Page>("home"),
@@ -119,6 +120,11 @@ function TrofyApp() {
   const snapshot=visibleCollection(rawSnapshot,preferences.hiddenGames);
   const p = palettes[theme];
   useEffect(()=>{
+    if(confirmApplyOpen){
+      pendingHeaderFocus.current=null;
+      if(focusedKey!=="apply-popup-confirm"&&focusedKey!=="apply-popup-cancel"){focus("apply-popup-confirm");}
+      return;
+    }
     if(showUpdatePopup){
       pendingHeaderFocus.current=null;
       if(focusedKey!=="update-popup-open"&&focusedKey!=="update-popup-later"){focus("update-popup-open");}
@@ -130,7 +136,7 @@ function TrofyApp() {
       return;
     }
     if(pendingHeaderFocus.current){focus(pendingHeaderFocus.current);pendingHeaderFocus.current=null;}
-  },[page,keyboard,selected?.id,detailTab,showUpdatePopup,showHolidayNotice,focusedKey,focus]);
+  },[page,keyboard,selected?.id,detailTab,confirmApplyOpen,showUpdatePopup,showHolidayNotice,focusedKey,focus]);
   useLayoutEffect(()=>{
     if(splashExit)focus("nav-home");
   },[splashExit,focus]);
@@ -140,18 +146,21 @@ function TrofyApp() {
   const homePreviews=useHomePreviews(snapshot);
   const latest=snapshot.games[0];
   const live=snapshot.mode==="live";
-  const galleryOpening=useCollectionPage("media",latest?.id??"","",live);
-  const latestDetails=useCollectionPage("game",latest?.id??"","",live&&latest?.detailLoaded===false);
+  const trackOpening=opening||artworkLimitMiB()>=192;
+  const galleryOpening=useCollectionPage("media",latest?.id??"","",live&&trackOpening);
+  const latestDetails=useCollectionPage("game",latest?.id??"","",live&&trackOpening&&latest?.detailLoaded===false);
   const initialTrophies=useTrophyWindow(snapshot,undefined,"all","Todas",0);
-  const featured=highlightedTrophy({...snapshot,trophies:[...(latestDetails.value?.trophies.filter(t=>t.gameId===latest?.id)??[]),...snapshot.trophies]});
-  const covers=[...snapshot.games.slice(0,8),...[...snapshot.games].sort((a,b)=>b.minutes-a.minutes).slice(0,5)];
-  const trophies=[...initialTrophies.list,...(featured?[featured]:[])].filter(t=>t.earned&&t.stateKnown!==false);
-  const previews=(galleryOpening.value?.memories??snapshot.memories).filter(item=>item.gameId===latest?.id).slice(0,4);
-  const openingAssets:OpeningAsset[]=[
-    ...[...new Set(covers.map(g=>g.id))].filter(id=>/^(PPSA|CUSA)\d{5}$/.test(id)).map(id=>({kind:"cover" as const,id})),
-    ...[...new Set(trophies.map(t=>t.id))].filter(id=>/^(PPSA|CUSA)\d{5}-\d{4}$/.test(id)).map(id=>({kind:"trophy" as const,id})),
-    ...previews.filter(m=>!m.artKey&&!homePreviews.ids.has(m.id)).map(m=>({kind:"mediaThumb" as const,id:m.id})),
-  ];
+  const openingAssets:OpeningAsset[]=trackOpening?(()=>{
+    const featured=highlightedTrophy({...snapshot,trophies:[...(latestDetails.value?.trophies.filter(t=>t.gameId===latest?.id)??[]),...snapshot.trophies]});
+    const covers=[...snapshot.games.slice(0,8),...[...snapshot.games].sort((a,b)=>b.minutes-a.minutes).slice(0,5)];
+    const trophies=[...initialTrophies.list,...(featured?[featured]:[])].filter(t=>t.earned&&t.stateKnown!==false);
+    const previews=(galleryOpening.value?.memories??snapshot.memories).filter(item=>item.gameId===latest?.id).slice(0,4);
+    return [
+      ...[...new Set(covers.map(g=>g.id))].filter(id=>/^(PPSA|CUSA)\d{5}$/.test(id)).map(id=>({kind:"cover" as const,id})),
+      ...[...new Set(trophies.map(t=>t.id))].filter(id=>/^(PPSA|CUSA)\d{5}-\d{4}$/.test(id)).map(id=>({kind:"trophy" as const,id})),
+      ...previews.filter(m=>!m.artKey&&!homePreviews.ids.has(m.id)).map(m=>({kind:"mediaThumb" as const,id:m.id})),
+    ];
+  })():[];
   useEffect(()=>subscribeStartupRefresh(value=>{localSnapshot.current=value;setSnapshot(value);}),[]);
   const homeArt = useHomeArt(snapshot.games[0]);
   const visualsReady=useRef(false);
@@ -349,7 +358,7 @@ function TrofyApp() {
     go("settings",{settingsSection:"update",silent:true});
   }
   function settings() {
-    return <Settings p={p} games={rawSnapshot.games} initialSection={settingsSection} appUpdate={appUpdate} diagnostics={()=>go("diagnostics",{silent:true})} onOpenPinEditor={()=>setPinEditorOpen(true)}/>;
+    return <Settings p={p} games={rawSnapshot.games} initialSection={settingsSection} appUpdate={appUpdate} diagnostics={()=>go("diagnostics",{silent:true})} onOpenPinEditor={()=>setPinEditorOpen(true)} onRequestApply={()=>setConfirmApplyOpen(true)}/>;
   }
   function content() {
     if (selected)
@@ -627,7 +636,7 @@ function TrofyApp() {
             </Box>
           );
         })() : null}
-        {!opening ? <SeasonalSnow active={!keyboard && !pinEditorOpen} /> : null}
+        {!opening ? <SeasonalSnow active={!keyboard && !pinEditorOpen && !confirmApplyOpen} /> : null}
         {showHolidayNotice ? (
           <Box w={1600} h={900} c="#0812249E" style={{ zIndex: 14 }}>
             <FocusScope autoFocus trap onBack={() => { dismissHolidayNotice(false); return true; }} onAction={() => true}>
@@ -711,6 +720,106 @@ function TrofyApp() {
           </Box>
         ) : null}
         {pinEditorOpen ? <PinEditorModal p={p} close={() => setPinEditorOpen(false)} /> : null}
+        {confirmApplyOpen ? (
+          <Box w={1600} h={900} c="#0812249E" style={{ zIndex: 15 }}>
+            <FocusScope
+              autoFocus
+              trap
+              onBack={() => {
+                playSectionTone(cue.back);
+                setConfirmApplyOpen(false);
+                focus("settings-update-action");
+                return true;
+              }}
+              onAction={() => true}
+            >
+              <Box
+                x={520}
+                y={290}
+                w={560}
+                h={320}
+                c={p.card}
+                style={{
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: p.line,
+                  paddingTop: 30,
+                  paddingBottom: 30,
+                  paddingLeft: 32,
+                  paddingRight: 32,
+                  justifyContent: "space-between",
+                }}
+              >
+                <View>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <View style={{ width: 26, height: 26, borderRadius: 7, backgroundColor: "#0B2E82", alignItems: "center", justifyContent: "center" }}>
+                      <TrofyMark size={16} />
+                    </View>
+                    <Label size={12} bold color={p.accent} style={{ letterSpacing: 1.4 }}>ATUALIZAÇÃO</Label>
+                  </View>
+                  <Label size={24} bold color={p.ink} style={{ marginTop: 14 }}>Aplicar e fechar Trofy</Label>
+                  <Label size={16} color={p.muted} lines={4} style={{ marginTop: 10, lineHeight: 24 }}>
+                    O Trofy será fechado para instalar a atualização. Aguarde alguns segundos pela notificação do console antes de abrir novamente.
+                  </Label>
+                </View>
+                <View style={{ flexDirection: "row", gap: 12 }}>
+                  <Button
+                    p={p}
+                    focusKey="apply-popup-confirm"
+                    label="Aplicar agora"
+                    onPress={() => {
+                      playTone(cue.key);
+                      setConfirmApplyOpen(false);
+                      appUpdate.applyUpdate();
+                    }}
+                    nextFocusLeft="apply-popup-confirm"
+                    nextFocusRight="apply-popup-cancel"
+                    nextFocusUp="apply-popup-confirm"
+                    nextFocusDown="apply-popup-confirm"
+                    style={{
+                      flex: 1,
+                      height: 46,
+                      paddingTop: 0,
+                      paddingBottom: 0,
+                      borderRadius: 10,
+                      justifyContent: "center",
+                      backgroundColor: focusedKey === "apply-popup-confirm" ? p.accent : p.soft,
+                      borderColor: focusedKey === "apply-popup-confirm" ? p.accent : p.line,
+                    }}
+                  >
+                    <Label size={15} bold color={focusedKey === "apply-popup-confirm" ? "#FFFFFF" : p.ink}>Aplicar agora</Label>
+                  </Button>
+                  <Button
+                    p={p}
+                    focusKey="apply-popup-cancel"
+                    label="Cancelar"
+                    onPress={() => {
+                      playSectionTone(cue.back);
+                      setConfirmApplyOpen(false);
+                      focus("settings-update-action");
+                    }}
+                    nextFocusLeft="apply-popup-confirm"
+                    nextFocusRight="apply-popup-cancel"
+                    nextFocusUp="apply-popup-cancel"
+                    nextFocusDown="apply-popup-cancel"
+                    style={{
+                      width: 170,
+                      height: 46,
+                      paddingTop: 0,
+                      paddingBottom: 0,
+                      borderRadius: 10,
+                      justifyContent: "center",
+                      backgroundColor: focusedKey === "apply-popup-cancel" ? p.accent : p.card,
+                      borderColor: focusedKey === "apply-popup-cancel" ? p.accent : p.line,
+                    }}
+                  >
+                    <Label size={15} bold color={focusedKey === "apply-popup-cancel" ? "#FFFFFF" : p.ink}>Cancelar</Label>
+                  </Button>
+                </View>
+              </Box>
+            </FocusScope>
+          </Box>
+        ) : null}
         {opening ? <Opening ready={splashExit} motionEnabled={preferences.motion} showSlogan={hydrated}/> : null}
       </View>
     </FocusScope>

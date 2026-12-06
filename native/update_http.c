@@ -957,11 +957,16 @@ static int is_allowed_shadowmount_path(const char* path) {
     if(!path)return 0;
     return strcmp(path,"/api/v1/games/unmount")==0
         || strcmp(path,"/api/v1/scan")==0
-        || strcmp(path,"/api/v1/games/mount")==0;
+        || strcmp(path,"/api/v1/games/mount")==0
+        || strcmp(path,"/api/v1/games/info")==0
+        || strcmp(path,"/api/v1/images")==0;
 }
 
-int trofy_shadowmount_post(const char* path,const char* json_body,unsigned int timeout_ms,long* out_status) {
+int trofy_shadowmount_request(const char* path,const char* json_body,unsigned int timeout_ms,long* out_status,
+                              char** out_body,size_t* out_len) {
     if(out_status)*out_status=0;
+    if(out_body)*out_body=NULL;
+    if(out_len)*out_len=0;
     if(!is_allowed_shadowmount_path(path))return -1;
     const char* body=json_body?json_body:"{}";
     size_t blen=strlen(body);
@@ -975,7 +980,7 @@ int trofy_shadowmount_post(const char* path,const char* json_body,unsigned int t
     if(port<=0||port>65535)return -1;
 #endif
     if(timeout_ms<200)timeout_ms=200;
-    if(timeout_ms>8000)timeout_ms=8000;
+    if(timeout_ms>10000)timeout_ms=10000;
 
     http_conn_t c;
     trofy_http_result_t res;
@@ -1003,21 +1008,53 @@ int trofy_shadowmount_post(const char* path,const char* json_body,unsigned int t
         return -1;
     }
 
-    unsigned char hdr[1024];
+    size_t cap=out_body?16384:1024;
+    const size_t max_cap=512*1024;
+    unsigned char* buf=(unsigned char*)malloc(cap+1);
+    if(!buf){conn_close(&c);return -1;}
     size_t have=0;
-    while(have+1<sizeof(hdr)){
+    for(;;){
+        if(have==cap){
+            if(!out_body||cap>=max_cap)break;
+            size_t next_cap=cap*2>max_cap?max_cap:cap*2;
+            unsigned char* grown=(unsigned char*)realloc(buf,next_cap+1);
+            if(!grown){free(buf);conn_close(&c);return -1;}
+            buf=grown;cap=next_cap;
+        }
         int eof=0;
-        int n=conn_read_raw(&c,hdr+have,sizeof(hdr)-1-have,&eof,&res,0);
-        if(n<=0||eof)break;
+        int n=conn_read_raw(&c,buf+have,cap-have,&eof,&res,0);
+        if(n<=0||eof){
+            if(n>0)have+=(size_t)n;
+            break;
+        }
         have+=(size_t)n;
-        hdr[have]='\0';
-        if(strstr((char*)hdr,"\r\n"))break;
+        buf[have]='\0';
+        if(!out_body&&strstr((char*)buf,"\r\n"))break;
     }
     conn_close(&c);
-    if(!have)return -1;
-    hdr[have]='\0';
+    if(!have){free(buf);return -1;}
+    buf[have]='\0';
     long status=0;
-    if(sscanf((char*)hdr,"HTTP/%*d.%*d %ld",&status)!=1)return -1;
+    if(sscanf((char*)buf,"HTTP/%*d.%*d %ld",&status)!=1){free(buf);return -1;}
     if(out_status)*out_status=status;
+    if(out_body){
+        char* body_pos=strstr((char*)buf,"\r\n\r\n");
+        if(body_pos){
+            body_pos+=4;
+            size_t body_len=have-(size_t)(body_pos-(char*)buf);
+            char* copy=(char*)malloc(body_len+1);
+            if(copy){
+                memcpy(copy,body_pos,body_len);
+                copy[body_len]='\0';
+                *out_body=copy;
+                if(out_len)*out_len=body_len;
+            }
+        }
+    }
+    free(buf);
     return (status>=200&&status<300)?0:-1;
+}
+
+int trofy_shadowmount_post(const char* path,const char* json_body,unsigned int timeout_ms,long* out_status) {
+    return trofy_shadowmount_request(path,json_body,timeout_ms,out_status,NULL,NULL);
 }

@@ -100,8 +100,8 @@ int main(int argc,char** argv) {
         if(!reply_json(ack))return 1;
         shutdown(STDOUT_FILENO,SHUT_RDWR);
         if(target.empty()||sha.empty())return 0;
-        alarm(60);
-        trofy::update_finish_apply(current_ver,target,final_name,sha,ver);
+        alarm(150);
+        trofy::update_finish_apply(current_ver,target,final_name,sha,ver,2500,lang);
         return 0;
     }
 

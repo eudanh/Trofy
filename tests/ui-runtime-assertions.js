@@ -532,8 +532,11 @@ if(__case==="update-ui"){
  __ps5ReactDispatch('confirm');tickMs(2200);
  check(textExists('Atualização verificada e pronta para aplicar.')&&textExists('Aplicar e fechar Trofy'),'download promotes to ready apply state');
  check(__ps5ReactFocus('settings-update-action'),'apply action stays focused seamlessly');
+ __ps5ReactDispatch('confirm');tickMs(320);
+ check(textExists('Aplicar agora')&&hasFocus('apply-popup-confirm'),'apply opens pre-close confirmation popup');
  __ps5ReactDispatch('confirm');tickMs(500);
  check(__qa.updateExited===true,'applying staged update requests clean app exit');
+ if(__qa.errors.length>0)console.log('UPDATE_UI_ERRORS',JSON.stringify(__qa.errors));
  check(__qa.errors.length===0,'update UI flow has no runtime errors');
 }
 console.log(JSON.stringify({ test: __case, passed: __runtime_failed === 0, dateParse: typeof Date.parse, memoryLimitMiB: 24, metadataPages: __qa.requests, splashRemoved: !textExists("Cada jogo, uma história.") }));

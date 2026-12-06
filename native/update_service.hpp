@@ -7,7 +7,7 @@
 
 namespace trofy {
 #ifndef TROFY_APP_VERSION
-#define TROFY_APP_VERSION "0.3.47"
+#define TROFY_APP_VERSION "0.3.48"
 #endif
 
 constexpr const char* default_update_manifest_url=
@@ -45,5 +45,6 @@ std::string update_begin_apply(const std::string& current_version,std::string* s
                                std::string* expected_sha256=nullptr,std::string* staged_version=nullptr);
 void update_finish_apply(const std::string& current_version,const std::string& target_name,
                          const std::string& final_name,const std::string& staged_sha256,
-                         const std::string& staged_version,unsigned delay_ms=1800);
+                         const std::string& staged_version,unsigned delay_ms=2500,
+                         const std::string& language="pt-BR");
 }

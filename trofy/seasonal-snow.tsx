@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Circle, Image, Path, Svg, View, motion } from "@ps5-react/core";
 import { useExperience } from "./experience";
 import { motionOffset } from "./selection";
@@ -16,28 +16,40 @@ interface TileFlake {
   opacity: number;
 }
 
-function makeAmbientLayer(count: number, seedStart: number, kind: FlakeKind, minSize: number, maxSize: number, opacity: number): TileFlake[] {
-  let s = seedStart;
+interface AmbientFlake extends TileFlake {
+  id: number;
+  duration: number;
+}
+
+function makeAmbientFlakes(): AmbientFlake[] {
+  let s = 101;
   const rand = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
-  const list: TileFlake[] = [];
-  for (let i = 0; i < count; i++) {
-    list.push({
-      x: Math.round(rand() * 1560),
-      y: Math.round(rand() * 880),
-      size: Math.round(minSize + rand() * (maxSize - minSize)),
-      kind,
-      opacity,
-    });
+  const list: AmbientFlake[] = [];
+  // 22 flocos individuais (cada um com bounding box ~10-26px = ~0.5% da tela dirty por frame,
+  // usando apenas 22 dos 64 slots de animação do PS5 em vez de 3 cortinas 1600x1800).
+  const specs: readonly [number, FlakeKind, number, number, number, number, number][] = [
+    [9, 0, 8,  11, 0.72, 13.0, 16.0],
+    [8, 0, 12, 15, 0.82, 9.5,  12.0],
+    [5, 1, 20, 26, 0.42, 7.4,  9.2],
+  ];
+  let id = 0;
+  for (const [count, kind, minSize, maxSize, opacity, minDur, maxDur] of specs) {
+    for (let i = 0; i < count; i++) {
+      list.push({
+        id: id++,
+        x: Math.round(20 + rand() * 1540),
+        y: Math.round(rand() * 880),
+        size: Math.round(minSize + rand() * (maxSize - minSize)),
+        kind,
+        opacity,
+        duration: Math.round((minDur + rand() * (maxDur - minDur)) * 10) / 10,
+      });
+    }
   }
   return list;
 }
 
-// 3 camadas contínuas em paralaxe = 34 flocos usando apenas 3 slots de animação (dos 64 do PS5).
-const AMBIENT_LAYERS: readonly { id: number; duration: number; flakes: TileFlake[] }[] = [
-  { id: 0, duration: 14.0, flakes: makeAmbientLayer(14, 101, 0, 8, 11, 0.72) },
-  { id: 1, duration: 10.0, flakes: makeAmbientLayer(12, 202, 0, 12, 15, 0.82) },
-  { id: 2, duration: 7.6,  flakes: makeAmbientLayer(8,  303, 1, 22, 28, 0.42) },
-];
+const AMBIENT_FLAKES: readonly AmbientFlake[] = makeAmbientFlakes();
 
 // 4 camadas de nevasca (140 flocos no total!) com densidade natural:
 // bem cheia no começo (parte inferior da cortina) e cada vez mais rala lá em cima (sem corte seco!).
@@ -72,45 +84,41 @@ function spriteFor(kind: FlakeKind) {
   return kind === 2 ? snowCrystal : kind === 1 ? snowBokeh : snowFlake;
 }
 
-function AmbientCurtain({ duration, flakes, animate }: { duration: number; flakes: TileFlake[]; animate: boolean }) {
+const DriftingFlake = memo(function DriftingFlake({ flake, animate }: { flake: AmbientFlake; animate: boolean }) {
   const [cycle, setCycle] = useState(0);
+  const startY = cycle === 0 ? flake.y : -flake.size;
+  const endY = 920;
+  const fullDist = endY + flake.size;
+  const legDuration = cycle === 0
+    ? Math.max(0.4, flake.duration * ((endY - startY) / fullDist))
+    : flake.duration;
+
   useEffect(() => {
     if (!animate) return;
-    const timer = setTimeout(() => setCycle(c => c + 1), Math.round(duration * 1000));
+    const timer = setTimeout(() => setCycle(c => c + 1), Math.round(legDuration * 1000));
     return () => clearTimeout(timer);
-  }, [cycle, animate, duration]);
-
-  const content = (
-    <>
-      {flakes.map((f, i) => (
-        <View key={"a" + i} style={{ position: "absolute", left: f.x, top: f.y, width: f.size, height: f.size, opacity: f.opacity, pointerEvents: "none" }}>
-          <Image source={spriteFor(f.kind)} resizeMode="contain" style={{ width: f.size, height: f.size }} />
-        </View>
-      ))}
-      {animate ? flakes.map((f, i) => (
-        <View key={"b" + i} style={{ position: "absolute", left: f.x, top: f.y + 900, width: f.size, height: f.size, opacity: f.opacity, pointerEvents: "none" }}>
-          <Image source={spriteFor(f.kind)} resizeMode="contain" style={{ width: f.size, height: f.size }} />
-        </View>
-      )) : null}
-    </>
-  );
+  }, [cycle, animate, legDuration]);
 
   if (!animate) {
-    return <View style={{ position: "absolute", left: 0, top: 0, width: 1600, height: 900, pointerEvents: "none" }}>{content}</View>;
+    return (
+      <View style={{ position: "absolute", left: flake.x, top: flake.y, width: flake.size, height: flake.size, opacity: flake.opacity, pointerEvents: "none" }}>
+        <Image source={spriteFor(flake.kind)} resizeMode="contain" style={{ width: flake.size, height: flake.size }} />
+      </View>
+    );
   }
 
   return (
     <motion.View
       key={cycle}
-      initial={{ y: motionOffset(-900) }}
-      animate={{ y: motionOffset(0) }}
-      transition={{ type: "tween", duration, ease: "linear" }}
-      style={{ position: "absolute", left: 0, top: 0, width: 1600, height: 1800, pointerEvents: "none" }}
+      initial={{ y: motionOffset(startY) }}
+      animate={{ y: motionOffset(endY) }}
+      transition={{ type: "tween", duration: legDuration, ease: "linear" }}
+      style={{ position: "absolute", left: flake.x, top: 0, width: flake.size, height: flake.size, opacity: flake.opacity, pointerEvents: "none" }}
     >
-      {content}
+      <Image source={spriteFor(flake.kind)} resizeMode="contain" style={{ width: flake.size, height: flake.size }} />
     </motion.View>
   );
-}
+});
 
 // Gorro pequeno e inclinado de lado, apoiado só na pontinha superior esquerda do "T" de Trofy.
 export function SantaHat() {
@@ -126,7 +134,7 @@ export function SantaHat() {
   );
 }
 
-export function SeasonalSnow({ active }: { active: boolean }) {
+export const SeasonalSnow = memo(function SeasonalSnow({ active }: { active: boolean }) {
   const { preferences } = useExperience();
   const [burstId, setBurstId] = useState(0);
   const enabled = active && preferences.holidayTheme;
@@ -151,8 +159,8 @@ export function SeasonalSnow({ active }: { active: boolean }) {
   if (!enabled) return null;
   return (
     <View style={{ position: "absolute", left: 0, top: 0, width: 1600, height: 900, pointerEvents: "none", zIndex: 35, overflow: "hidden" }}>
-      {AMBIENT_LAYERS.map(layer => (
-        <AmbientCurtain key={layer.id} duration={layer.duration} flakes={layer.flakes} animate={animate} />
+      {AMBIENT_FLAKES.map(flake => (
+        <DriftingFlake key={flake.id} flake={flake} animate={animate} />
       ))}
       {burstId > 0 && animate ? BURST_LAYERS.map(layer => (
         <motion.View
@@ -171,4 +179,4 @@ export function SeasonalSnow({ active }: { active: boolean }) {
       )) : null}
     </View>
   );
-}
+});

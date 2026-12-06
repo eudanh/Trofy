@@ -1914,5 +1914,15 @@ export const cjkMessages: Readonly<Record<string, Record<"ko" | "zh-CN" | "ja", 
     "ko": "지금 끄기",
     "zh-CN": "立即关闭",
     "ja": "今すぐオフ"
+  },
+  "Aplicar agora": {
+    "ko": "지금 적용",
+    "zh-CN": "立即应用",
+    "ja": "今すぐ更新"
+  },
+  "O Trofy será fechado para instalar a atualização. Aguarde alguns segundos pela notificação do console antes de abrir novamente.": {
+    "ko": "업데이트를 적용하기 위해 Trofy가 종료됩니다. 콘솔에서 완료 메시지가 표시되면 다시 열어주세요.",
+    "zh-CN": "Trofy 将关闭以安装更新。请等待数秒，看到主机提示后重新打开。",
+    "ja": "更新をインストールするためTrofyを終了します。本体のメッセージが表示されてから数秒待って開いてください。"
   }
 };

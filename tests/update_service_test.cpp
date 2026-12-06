@@ -44,7 +44,10 @@ void test_unit() {
     assert(trofy_is_allowed_update_url("http://127.0.0.1:8080/Trofy-update.json", 0) == 0);
 
     assert(trofy::is_safe_homebrew_exfat_name("Trofy.exfat"));
+    assert(trofy::is_safe_homebrew_exfat_name("Trofy (1).exfat"));
+    assert(trofy::is_safe_homebrew_exfat_name("Trofy (2).exfat"));
     assert(trofy::is_safe_homebrew_exfat_name("Trofy-PPSA09111-0.3.45.exfat"));
+    assert(!trofy::is_safe_homebrew_exfat_name(" Trofy.exfat"));
     assert(!trofy::is_safe_homebrew_exfat_name("../Trofy.exfat"));
     assert(!trofy::is_safe_homebrew_exfat_name(".hidden.exfat"));
     assert(!trofy::is_safe_homebrew_exfat_name("OtherHomebrew.exfat"));
