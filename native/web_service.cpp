@@ -41,7 +41,7 @@ using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 constexpr auto session_age=2h;
 constexpr std::size_t transfer_chunk=32768;
-constexpr char internal_status[]="TROFY-WEB-BETA/13";
+constexpr char internal_status[]="TROFY-WEB-BETA/14";
 std::mutex web_jxr;
 struct FD {
     int n=-1;
@@ -335,7 +335,10 @@ Catalog make_catalog(const Roots& roots,unsigned profile,const Config& settings)
         auto id=field(g,"id",9);if(!game_id(id)||settings.hidden.contains(id))continue;
         out.games.insert(id);
         out.bindings.emplace(id,field(g,"trophyBinding",12));
-        out.view["games"].push_back({{"id",id},{"title",field(g,"title").empty()?id:field(g,"title")},
+        const auto raw_title=field(g,"title");
+        const bool title_editable=raw_title.empty()||raw_title==id||flag(g,"customTitle");
+        out.view["games"].push_back({{"id",id},{"title",raw_title.empty()?id:raw_title},
+            {"titleEditable",title_editable},
             {"genre",field(g,"genre")},{"description",field(g,"description",1200)},
             {"art","/api/cover/"+id},{"hours",number(g,"minutes",1e8)/60},
             {"timeKnown",flag(g,"timeKnown")},{"earned",number(g,"earned",100000)},
@@ -636,21 +639,26 @@ struct GalleryMedia {
         while(order.size()>2048){entries.erase(order.front());order.pop_front();}
     }
 };
-void handle(FD& client,const sockaddr_in& peer,const LanAddress& lan,const std::string& authority,unsigned profile,const Roots& roots,SessionState& state,TransferPool& transfers,GalleryMedia& gallery,CatalogCache& cache,ImagePool& images) {
+void handle(FD& client,const sockaddr_in& peer,const LanAddress& lan,const std::string& authority,unsigned profile,const Roots& roots,SessionState& state,TransferPool& transfers,GalleryMedia& gallery,CatalogCache& cache,ImagePool& images,bool& stop_requested) {
     const int fd=client.n;
     Request req;if(!read_request(fd,req)){reply(fd,"400 Bad Request");return;}
     if(!state.refresh(profile)||!state.available){reply(fd,"503 Service Unavailable");return;}
     if((peer.sin_addr.s_addr==lan.address||peer.sin_addr.s_addr==htonl(INADDR_LOOPBACK))&&req.path=="/internal/status"&&req.method=="GET"){
         reply(fd,"200 OK",internal_status);return;
     }
+    if((peer.sin_addr.s_addr==lan.address||peer.sin_addr.s_addr==htonl(INADDR_LOOPBACK))&&req.path=="/internal/stop"&&req.method=="POST"){
+        stop_requested=true;
+        reply(fd,"200 OK","STOPPING");return;
+    }
     const auto source=peer.sin_addr.s_addr;
     if((source!=htonl(INADDR_LOOPBACK)&&(!private_ipv4(source)||(source&lan.mask)!=(lan.address&lan.mask)))
        ||req.header("host")!=authority||req.header("sec-fetch-site")=="cross-site"){reply(fd,"403 Forbidden");return;}
     if(req.path=="/api/pair"&&req.method=="POST"){pair(fd,req,state,"http://"+authority);return;}
-    constexpr std::string_view download_path="/api/download/", ticket_path="/api/download-ticket/";
+    constexpr std::string_view download_path="/api/download/", ticket_path="/api/download-ticket/", title_path="/api/game-title/";
     const bool prepare=req.method=="POST"&&req.path.starts_with(ticket_path);
-    if(prepare&&req.header("origin")!="http://"+authority){reply(fd,"403 Forbidden");return;}
-    if(!prepare&&req.method!="GET"&&req.method!="HEAD"){reply(fd,"405 Method Not Allowed");return;}
+    const bool rename_game=req.method=="POST"&&req.path.starts_with(title_path);
+    if((prepare||rename_game)&&req.header("origin")!="http://"+authority){reply(fd,"403 Forbidden");return;}
+    if(!prepare&&!rename_game&&req.method!="GET"&&req.method!="HEAD"){reply(fd,"405 Method Not Allowed");return;}
     const bool head=req.method=="HEAD";
     if(!req.path.starts_with("/api/")){
         for(std::size_t i=0;i<web_asset_count;i++){
@@ -678,6 +686,22 @@ void handle(FD& client,const sockaddr_in& peer,const LanAddress& lan,const std::
         const auto headers="ETag: "+cache.etag+"\r\n"+state.renew_cookie(req.header("cookie"));
         if(req.header("if-none-match")==cache.etag){response_head(fd,"304 Not Modified","application/json",0,headers);return;}
         if(response_head(fd,"200 OK","application/json",cache.body.size(),headers)&&!head)transmit(fd,cache.body.data(),cache.body.size(),Clock::now()+4s);
+        return;
+    }
+    if(rename_game){
+        if(!game_id(id)||!catalog.games.contains(id)){reply(fd,"404 Not Found");return;}
+        auto payload=Json::parse(req.body,nullptr,false);
+        if(!payload.is_object()||!payload.contains("title")||!payload["title"].is_string()){reply(fd,"400 Bad Request");return;}
+        std::string saved_title;
+        const int rc=rename_game_title(profile,id,payload["title"].get<std::string>(),saved_title);
+        if(rc==403){reply(fd,"403 Forbidden");return;}
+        if(rc==404){reply(fd,"404 Not Found");return;}
+        if(rc==400){reply(fd,"400 Bad Request");return;}
+        if(rc!=200){reply(fd,"503 Service Unavailable");return;}
+        cache.ready=false;
+        cache.revision.clear();
+        const auto body=Json{{"id",id},{"title",saved_title},{"titleEditable",true}}.dump(-1,' ',false,Json::error_handler_t::replace);
+        reply(fd,"200 OK",body,"application/json",state.renew_cookie(req.header("cookie")));
         return;
     }
     constexpr std::string_view game_media="/api/game-media/";
@@ -782,10 +806,34 @@ ServerVersion existing_server(std::uint32_t address) {
             if(result.ends_with("TROFY-WEB-BETA/1")||result.ends_with("TROFY-WEB-BETA/2")||
                result.ends_with("TROFY-WEB-BETA/3")||result.ends_with("TROFY-WEB-BETA/4")||result.ends_with("TROFY-WEB-BETA/5")||
                result.ends_with("TROFY-WEB-BETA/6")||result.ends_with("TROFY-WEB-BETA/7")||result.ends_with("TROFY-WEB-BETA/8")||
-               result.ends_with("TROFY-WEB-BETA/9")||result.ends_with("TROFY-WEB-BETA/10")||result.ends_with("TROFY-WEB-BETA/11")||result.ends_with("TROFY-WEB-BETA/12"))return ServerVersion::old;
+               result.ends_with("TROFY-WEB-BETA/9")||result.ends_with("TROFY-WEB-BETA/10")||result.ends_with("TROFY-WEB-BETA/11")||
+               result.ends_with("TROFY-WEB-BETA/12")||result.ends_with("TROFY-WEB-BETA/13"))return ServerVersion::old;
         }
     }
     return ServerVersion::absent;
+}
+bool request_stop_existing_server(std::uint32_t address) {
+    FD fd(socket(AF_INET,SOCK_STREAM,0));if(fd.n<0)return false;
+    sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(web_port);addr.sin_addr.s_addr=address;
+    const auto flags=fcntl(fd.n,F_GETFL,0);
+    if(flags<0||fcntl(fd.n,F_SETFL,flags|O_NONBLOCK)<0)return false;
+    if(connect(fd.n,reinterpret_cast<sockaddr*>(&addr),sizeof addr)!=0){
+        if(errno!=EINPROGRESS)return false;
+        pollfd pending{fd.n,POLLOUT,0};int error=0;socklen_t size=sizeof error;
+        if(poll(&pending,1,150)<=0||getsockopt(fd.n,SOL_SOCKET,SO_ERROR,&error,&size)!=0||error)return false;
+    }
+    constexpr char request[]="POST /internal/stop HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    auto until=Clock::now()+500ms;
+    if(!transmit(fd.n,request,sizeof request-1,until))return false;
+    std::string result;
+    while(Clock::now()<until&&result.size()<256){
+        pollfd wait{fd.n,POLLIN,0};if(poll(&wait,1,100)<=0)continue;
+        char bytes[128];auto n=recv(fd.n,bytes,sizeof bytes,MSG_DONTWAIT);
+        if(n<=0)break;
+        result.append(bytes,static_cast<std::size_t>(n));
+        if(result.starts_with("HTTP/1.1 200 "))return true;
+    }
+    return false;
 }
 }
 
@@ -795,13 +843,24 @@ void serve_web(unsigned profile,const Roots& roots,const std::function<bool(cons
         if(config(profile).pin.empty()){ack("WEB:STANDBY");return;}
         auto lan=local_address();
         if(lan.ip.empty()){ack("WEB:NO_LAN");return;}
+        bool replaced=false;
         for(unsigned attempt=0;attempt<3&&active_profile(profile);attempt++){
             auto version=existing_server(lan.address);
             if(version==ServerVersion::current){ack("http://"+lan.ip+":"+std::to_string(web_port));return;}
-            if(version==ServerVersion::old){ack("WEB:RESTART_REQUIRED");return;}
+            if(version==ServerVersion::old){
+                if(request_stop_existing_server(lan.address)){
+                    for(unsigned wait=0;wait<15&&active_profile(profile);wait++){
+                        poll(nullptr,0,120);
+                        int next_fd=web_profile_lease(profile);
+                        if(next_fd>=0){lease.n=next_fd;replaced=true;break;}
+                    }
+                    if(replaced)break;
+                }
+                ack("WEB:RESTART_REQUIRED");return;
+            }
             poll(nullptr,0,120);
         }
-        ack("WEB:NOT_READY");return;
+        if(!replaced){ack("WEB:NOT_READY");return;}
     }
     bool acknowledged=false;
     const auto report=[&](const std::string& message){
@@ -812,7 +871,8 @@ void serve_web(unsigned profile,const Roots& roots,const std::function<bool(cons
     SessionState state;
     GalleryMedia gallery;
     CatalogCache cache;
-    while(profile_availability(profile)!=Availability::other_profile){
+    bool stop_requested=false;
+    while(!stop_requested&&profile_availability(profile)!=Availability::other_profile){
         if(!state.refresh(profile)){
             if(!report("WEB:STANDBY"))return;
             poll(nullptr,0,500);continue;
@@ -834,7 +894,7 @@ void serve_web(unsigned profile,const Roots& roots,const std::function<bool(cons
         TransferPool transfers;
         ImagePool images;
         auto next_lan_check=Clock::now()+1200ms;
-        while(state.refresh(profile)){
+        while(!stop_requested&&state.refresh(profile)){
             if(Clock::now()>=next_lan_check){
                 const auto current_lan=local_address();
                 if(current_lan.address!=lan.address||current_lan.mask!=lan.mask)break;
@@ -843,7 +903,7 @@ void serve_web(unsigned profile,const Roots& roots,const std::function<bool(cons
             pollfd wait{listener.n,POLLIN,0};if(poll(&wait,1,400)<=0)continue;
             sockaddr_in peer{};socklen_t length=sizeof peer;
             FD client(accept(listener.n,reinterpret_cast<sockaddr*>(&peer),&length));
-            if(client.n>=0)handle(client,peer,lan,authority,profile,roots,state,transfers,gallery,cache,images);
+            if(client.n>=0)handle(client,peer,lan,authority,profile,roots,state,transfers,gallery,cache,images,stop_requested);
         }
         close(std::exchange(listener.n,-1));
     }

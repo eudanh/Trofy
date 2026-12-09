@@ -302,3 +302,14 @@ dialog video, .dialog-photo { width: 100%; max-height: 55dvh; object-fit: contai
   .game-detail-actions { flex-direction: column; }
   .game-detail-actions .primary, .game-detail-actions .secondary-btn { width: 100%; flex: none; }
 }
+.game-title-row { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; flex-wrap: wrap; }
+.game-title-row h1, .game-title-row h2 { margin: 0; }
+.title-edit-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--art); color: var(--muted); flex: none; cursor: pointer; }
+.title-edit-btn:hover { border-color: var(--accent); color: var(--accent); }
+.title-edit-btn svg { width: 16px; height: 16px; }
+.game-title-editor { display: grid; gap: 8px; margin-top: 4px; max-width: 420px; }
+.game-title-editor input { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); font-size: 15px; }
+.game-title-editor input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.game-title-editor-actions { display: flex; gap: 8px; }
+.game-title-editor-actions .primary, .game-title-editor-actions .secondary-btn { min-height: 36px; padding: 6px 14px; font-size: 13px; margin-top: 0; width: auto; flex: none; }
+.game-title-error { margin: 0; font-size: 13px; color: #e5484d; }

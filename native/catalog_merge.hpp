@@ -32,7 +32,7 @@ inline bool valid_catalog(const CatalogJson& value){
         if(!g.is_object()||!g.contains("id")||!g["id"].is_string()||!catalog_title(g["id"].get<std::string>()))return false;
         for(auto key:{"title","lastPlayed","sourceRevision","trophyBinding"})if(g.contains(key)&&(!g[key].is_string()||g[key].get_ref<const std::string&>().size()>800))return false;
         for(auto key:{"minutes","earned","total","unknownTrophies"})if(g.contains(key)&&(!g[key].is_number()||!std::isfinite(g[key].get<double>())||g[key].get<double>()<0||g[key].get<double>()>1e9))return false;
-        for(auto key:{"timeKnown","trophiesKnown","detailLoaded","historical"})if(g.contains(key)&&!g[key].is_boolean())return false;
+        for(auto key:{"timeKnown","trophiesKnown","detailLoaded","historical","customTitle"})if(g.contains(key)&&!g[key].is_boolean())return false;
         // A known flag is a promise that merge can read the matching values.
         // Reject incomplete snapshots before they can become the old cache.
         if(g.value("timeKnown",false)&&!g.contains("minutes"))return false;
@@ -58,7 +58,7 @@ inline CatalogJson merge_catalog(const CatalogJson& old,const CatalogJson& fresh
         if(g.value("detailLoaded",false))fresh_trophies.insert(id);
         if(previous!=games.end()){
             const auto& p=previous->second;
-            if(g.value("title",id)==id&&p.contains("title"))g["title"]=p["title"];
+            if(g.value("title",id)==id&&p.contains("title")){g["title"]=p["title"];if(p.value("customTitle",false))g["customTitle"]=true;}
             if(catalog_date(p)>catalog_date(g)){g["lastPlayed"]=p["lastPlayed"];g["historyRetained"]=true;}
             if((!g.value("timeKnown",false)||g.value("minutes",0.0)<p.value("minutes",0.0))&&p.value("timeKnown",false)){
                 g["minutes"]=p.value("minutes",0.0);g["timeKnown"]=true;g["historyRetained"]=true;}

@@ -124,7 +124,19 @@ function PairedApp() {
     }catch{setError("Não foi possível conectar ao Trofy Web.");}
     finally{window.clearTimeout(deadline);setChecking(false);setBusy(false);}
   }
-  if(catalog)return <LocalizedApp catalog={catalog} redesign={redesign} live locale={locale}/>;
+  function renameGame(gameId: string, nextTitle: string) {
+    setCatalog(prev => {
+      if (!prev) return prev;
+      const next: WebCatalog = {
+        ...prev,
+        games: prev.games.map(g => g.id === gameId ? { ...g, title: nextTitle, titleEditable: true } : g),
+      };
+      lastCatalogJson.current = JSON.stringify(next);
+      saveSessionCatalog(next);
+      return next;
+    });
+  }
+  if(catalog)return <LocalizedApp catalog={catalog} redesign={redesign} live locale={locale} onGameTitleChange={renameGame}/>;
   return <PairingScreen locale={locale} error={error} checking={checking} busy={busy} onSubmit={pair}
     retry={unavailable?()=>{setChecking(true);setAttempt(value=>value+1);}:undefined}/>;
 }

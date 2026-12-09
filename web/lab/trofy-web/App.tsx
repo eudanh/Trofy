@@ -2,10 +2,10 @@ import {imageError,imageLoaded} from "./image-errors";
 import {useAlbumMedia} from "./album-media";
 import {DiagnosticsPage} from "./DiagnosticsPage";
 import {MediaPlayer} from "./MediaPlayer";
-import {installDiagnostics,recordDiagnostic} from "./diagnostics";
+import {installDiagnostics,observedFetch,recordDiagnostic} from "./diagnostics";
 import { WebLocale, WebLanguageSelect, useWebLanguage, useWebLocale, type WebLanguage, type Translate } from "./web-language";
 import { TrophyBrowser, TrophyDetail, gameTrophiesLink, trophyLink } from "./TrophyPages";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ControllerRepeater, sampleController } from "../../controller";
 import logo from "../../../docs/images/trofy-logo.png";
 import type { Capture, Game, WebTrophy } from "./catalog";
@@ -28,6 +28,7 @@ const icons = {
   search: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm5-2 5 5",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
   moon: "M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35z",
+  pencil: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z",
 };
 
 export function Icon({ name }: { name: keyof typeof icons }) {
@@ -184,9 +185,83 @@ export function MediaDownload({ capture, live, original = false }: {
   </a>;
 }
 
-function Details({ selection, captureGameTitle, trophies, mediaCount, close, showGallery, redesign, live }: {
+function EditableGameTitle({ game, heading, id, live, onRenamed }: {
+  game: Game; heading: "h1" | "h2"; id?: string; live: boolean; onRenamed?: (gameId: string, title: string) => void;
+}) {
+  const { t } = useWebLocale();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const canEdit = live && Boolean(game.titleEditable) && Boolean(onRenamed);
+  useEffect(() => { setEditing(false); setError(""); }, [game.id]);
+
+  function startEdit() {
+    setDraft(game.title === game.id ? "" : game.title);
+    setError("");
+    setEditing(true);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const response = await observedFetch(
+        `/api/game-title/${encodeURIComponent(game.id)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: draft.trim() }),
+        },
+        "rename-game",
+      );
+      if (!response.ok) throw new Error("Rename failed");
+      const data: { title?: string } = await response.json();
+      const nextTitle = typeof data.title === "string" && data.title.trim() ? data.title.trim() : game.id;
+      onRenamed?.(game.id, nextTitle);
+      setEditing(false);
+    } catch {
+      setError(t("Não foi possível salvar o nome."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (editing) {
+    return <form className="game-title-editor" onSubmit={submit}>
+      <input
+        type="text"
+        value={draft}
+        onChange={event => setDraft(event.target.value)}
+        placeholder={t("Nome do jogo")}
+        maxLength={120}
+        disabled={saving}
+        autoFocus
+        onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setEditing(false); } }}
+        aria-label={t("Nome do jogo")}
+      />
+      <div className="game-title-editor-actions">
+        <button type="submit" className="primary" disabled={saving}>{t("Salvar")}</button>
+        <button type="button" className="secondary-btn" disabled={saving} onClick={() => setEditing(false)}>{t("Cancelar")}</button>
+      </div>
+      {error && <p className="game-title-error" role="alert">{error}</p>}
+    </form>;
+  }
+
+  return <div className="game-title-row">
+    {heading === "h1" ? <h1 id={id}>{game.title}</h1> : <h2 id={id}>{game.title}</h2>}
+    {canEdit && <button type="button" className="title-edit-btn" onClick={startEdit} aria-label={t("Editar nome do jogo")} title={t("Editar nome do jogo")}>
+      <Icon name="pencil" />
+    </button>}
+  </div>;
+}
+
+function Details({ selection, captureGameTitle, trophies, mediaCount, close, showGallery, redesign, live, onGameTitleChange }: {
   selection: Selection; captureGameTitle?: string; trophies: readonly WebTrophy[]; mediaCount: number;
   close: () => void; showGallery: (id: string) => void; redesign: boolean; live: boolean;
+  onGameTitleChange?: (gameId: string, title: string) => void;
 }) {
   const { t, language } = useWebLocale();
   const ref = useRef<HTMLDialogElement>(null);
@@ -212,7 +287,7 @@ function Details({ selection, captureGameTitle, trophies, mediaCount, close, sho
         <div className="game-detail-heading">
           <div className="game-detail-art"><img src={selection.game.art} alt="" onLoad={imageLoaded} onError={imageError} /></div>
           <div><p className="eyebrow">{[t(selection.game.genre), selection.game.platform].filter(Boolean).join(" · ")}</p>
-            <h2 id="detail-title">{selection.game.title}</h2>
+            <EditableGameTitle game={selection.game} heading="h2" id="detail-title" live={live} onRenamed={onGameTitleChange} />
             {!selection.game.platform && <p className="muted">{t(selection.game.description)}</p>}</div>
         </div>
         <div className="game-stat-panel">
@@ -242,7 +317,7 @@ export interface WebCatalog {
 type CapturePage = { captures: Capture[]; next: string };
 type CaptureState = { game: string; captures: Capture[]; next: string; status: "loading" | "ready" | "error" };
 
-type AppProps = { catalog: WebCatalog; redesign?: boolean; live?: boolean };
+type AppProps = { catalog: WebCatalog; redesign?: boolean; live?: boolean; onGameTitleChange?: (gameId: string, title: string) => void };
 
 export function App(props: AppProps) {
   useEffect(installDiagnostics,[]);
@@ -250,7 +325,7 @@ export function App(props: AppProps) {
   return <LocalizedApp {...props} locale={locale} />;
 }
 
-export function LocalizedApp({ catalog, redesign = false, live = false, locale }: AppProps & {
+export function LocalizedApp({ catalog, redesign = false, live = false, locale, onGameTitleChange }: AppProps & {
   locale: ReturnType<typeof useWebLanguage>;
 }) {
   const { t, language, setLanguage } = locale;
@@ -364,7 +439,7 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
         <a href={gameReturn.current} className="trophy-back"><Icon name="back" />{t("Voltar")}</a>
         <div className="game-detail-heading">
           <div className="game-detail-art"><img src={openedGame.art} alt="" onLoad={imageLoaded} onError={imageError} /></div>
-          <div><p className="eyebrow">{openedGame.platform}</p><h1>{openedGame.title}</h1></div>
+          <div><p className="eyebrow">{openedGame.platform}</p><EditableGameTitle game={openedGame} heading="h1" live={live && !demo} onRenamed={onGameTitleChange} /></div>
         </div>
         {openedGame.description && <p className="trophy-description">{t(openedGame.description)}</p>}
         <p className="game-time"><Icon name="clock" />{hoursLabel(openedGame, language, t)}</p>
@@ -442,13 +517,19 @@ export function LocalizedApp({ catalog, redesign = false, live = false, locale }
         {demo && <p>{t("Coleção e mídias fictícias para demonstração")}</p>}
       </footer>
     </main>
-    {selection && <Details key={"game" in selection ? "game:"+selection.game.id : "capture:"+selection.capture.id} selection={selection} redesign={redesign} live={live && !demo} trophies={selectionTrophies}
-      mediaCount={"game" in selection ? captures.filter(capture => capture.gameId === selection.game.id).length : 0}
-      captureGameTitle={"capture" in selection ? captureLabel(selection.capture.gameId) : undefined}
-      close={() => setSelection(current => current === selection ? null : current)} showGallery={id => {
-      setSelection(current => current === selection ? null : current);
-      setMedia("all");
-      goToGallery(id);
-    }} />}
+    {selection && (() => {
+      const liveSelection: Selection = "game" in selection
+        ? { game: games.find(g => g.id === selection.game.id) ?? selection.game }
+        : selection;
+      return <Details key={"game" in liveSelection ? "game:"+liveSelection.game.id : "capture:"+liveSelection.capture.id} selection={liveSelection} redesign={redesign} live={live && !demo} trophies={selectionTrophies}
+        mediaCount={"game" in liveSelection ? captures.filter(capture => capture.gameId === liveSelection.game.id).length : 0}
+        captureGameTitle={"capture" in liveSelection ? captureLabel(liveSelection.capture.gameId) : undefined}
+        onGameTitleChange={onGameTitleChange}
+        close={() => setSelection(current => current === selection ? null : current)} showGallery={id => {
+        setSelection(current => current === selection ? null : current);
+        setMedia("all");
+        goToGallery(id);
+      }} />;
+    })()}
   </WebLocale.Provider>;
 }

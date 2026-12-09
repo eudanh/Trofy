@@ -12,6 +12,7 @@ export { default as atlasHero } from "./atlas-hero.webp";
 export interface Game {
   id: string;
   title: string;
+  titleEditable?: boolean;
   genre: string;
   platform?: string;
   lastPlayed?: string;

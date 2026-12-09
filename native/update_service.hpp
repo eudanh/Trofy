@@ -7,7 +7,7 @@
 
 namespace trofy {
 #ifndef TROFY_APP_VERSION
-#define TROFY_APP_VERSION "0.3.48"
+#define TROFY_APP_VERSION "0.3.49"
 #endif
 
 constexpr const char* default_update_manifest_url=

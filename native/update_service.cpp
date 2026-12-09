@@ -830,6 +830,9 @@ void update_finish_apply(const std::string& current_version,const std::string& t
                          const std::string& language) {
     (void)current_version;
     if(delay_ms)usleep(delay_ms*1000u);
+#ifndef TROFY_UPDATER_TEST
+    trofy_stop_local_web();
+#endif
     FD udir(open_update_dir(true));
     FD hb(open_homebrew_dir());
     if(udir.n<0||hb.n<0)return;

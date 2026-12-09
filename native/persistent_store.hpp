@@ -18,6 +18,7 @@ bool save_preferences(unsigned profile,const std::string& value);
 #ifdef TROFY_WEB_HELPER
 int web_profile_lease(unsigned profile);
 std::string cached_catalog_revision(unsigned profile);
+int rename_game_title(unsigned profile,const std::string& id,const std::string& title,std::string& out_title);
 #endif
 bool cached_artwork(unsigned profile,const std::string& kind,const std::string& title,OriginalImage& image,std::size_t budget);
 bool save_artwork(unsigned profile,const std::string& kind,const std::string& title,const OriginalImage& image);

@@ -145,7 +145,7 @@ void store_startup_failed(){}
 void store_tick(){}
 void store_stop(){}
 std::string cached_catalog(unsigned profile){std::lock_guard<std::mutex> lock(store_mutex);auto j=catalog(profile);if(!j.is_object())return {};j["partial"]=true;j["fromCache"]=true;j["diagnostics"]=CatalogJson::array({"CACHE:AWAITING_REFRESH"});return j.dump();}
-std::string public_catalog(const std::string& bytes){auto j=parse_catalog(bytes);if(!valid_catalog(j))return bytes;for(auto key:{"_activity","_activityRevision","_sessions","_store"})j.erase(key);for(auto& g:j["games"]){g.erase("sourceRevision");g.erase("trophyBinding");}return j.dump();}
+std::string public_catalog(const std::string& bytes){auto j=parse_catalog(bytes);if(!valid_catalog(j))return bytes;for(auto key:{"_activity","_activityRevision","_sessions","_store"})j.erase(key);for(auto& g:j["games"]){g.erase("sourceRevision");g.erase("trophyBinding");g.erase("customTitle");}return j.dump();}
 std::string update_catalog(unsigned profile,const std::string& fresh){std::lock_guard<std::mutex> lock(store_mutex);auto value=parse_catalog(fresh);auto old=catalog(profile);if(!valid_catalog(value)){if(valid_catalog(old)){old["partial"]=true;old["diagnostics"]=CatalogJson::array({"CACHE:REFRESH_INVALID"});return old.dump();}return fresh;}auto merged=merge_catalog(old,value,profile);remember_revisions(profile,merged);auto bytes=merged.dump();if(bytes.size()>index_limit||!write_slot(profile,"index.json",bytes.data(),bytes.size())){merged["diagnostics"].push_back("CACHE:WRITE_UNAVAILABLE");return merged.dump();}return bytes;}
 std::string cached_preferences(unsigned profile){std::lock_guard<std::mutex> lock(store_mutex);auto b=read_slot(profile,"preferences.json",4096);return {b.begin(),b.end()};}
 #ifdef TROFY_WEB_HELPER
@@ -161,6 +161,40 @@ int web_profile_lease(unsigned profile){
     if(fd<0)return -1;
     if(flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return -1;}
     return fd;
+}
+int rename_game_title(unsigned profile,const std::string& id,const std::string& title,std::string& out_title){
+    if(!catalog_title(id))return 400;
+    std::string clean;
+    for(unsigned char c:title){
+        if(c<0x20||c==0x7f)continue;
+        clean.push_back(static_cast<char>(c));
+        if(clean.size()>=120)break;
+    }
+    const auto first=clean.find_first_not_of(" \t");
+    if(first==std::string::npos)clean.clear();
+    else clean=clean.substr(first,clean.find_last_not_of(" \t")-first+1);
+    std::lock_guard<std::mutex> lock(store_mutex);
+    auto j=catalog(profile);
+    if(!valid_catalog(j))return 503;
+    for(auto& g:j["games"]){
+        if(!g.is_object()||g.value("id","")!=id)continue;
+        const std::string cur=g.value("title","");
+        const bool editable=cur.empty()||cur==id||g.value("customTitle",false);
+        if(!editable)return 403;
+        if(clean.empty()||clean==id){
+            g["title"]=id;
+            g.erase("customTitle");
+            out_title=id;
+        }else{
+            g["title"]=clean;
+            g["customTitle"]=true;
+            out_title=clean;
+        }
+        auto bytes=j.dump();
+        if(bytes.size()>index_limit||!write_slot(profile,"index.json",bytes.data(),bytes.size()))return 500;
+        return 200;
+    }
+    return 404;
 }
 #endif
 bool save_preferences(unsigned profile,const std::string& value){if(value.empty()||value.size()>4096)return false;auto j=CatalogJson::parse(value,nullptr,false);if(!j.is_object()||j.size()>24)return false;std::lock_guard<std::mutex> lock(store_mutex);return write_slot(profile,"preferences.json",value.data(),value.size());}

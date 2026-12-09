@@ -23,6 +23,8 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -1057,4 +1059,41 @@ int trofy_shadowmount_request(const char* path,const char* json_body,unsigned in
 
 int trofy_shadowmount_post(const char* path,const char* json_body,unsigned int timeout_ms,long* out_status) {
     return trofy_shadowmount_request(path,json_body,timeout_ms,out_status,NULL,NULL);
+}
+
+void trofy_stop_local_web(void) {
+    struct ifaddrs* list=NULL;
+    if(getifaddrs(&list)!=0||!list)return;
+    for(struct ifaddrs* item=list;item;item=item->ifa_next){
+        if(!item->ifa_addr||item->ifa_addr->sa_family!=AF_INET||!(item->ifa_flags&IFF_UP)||(item->ifa_flags&IFF_LOOPBACK))continue;
+        uint32_t saddr=((const struct sockaddr_in*)item->ifa_addr)->sin_addr.s_addr;
+        uint32_t ip=ntohl(saddr);
+        int priv=((ip&0xff000000u)==0x0a000000u)||((ip&0xfff00000u)==0xac100000u)||((ip&0xffff0000u)==0xc0a80000u);
+        if(!priv)continue;
+        int s=socket(AF_INET,SOCK_STREAM,0);
+        if(s<0)continue;
+        int flags=fcntl(s,F_GETFL,0);
+        if(flags>=0)(void)fcntl(s,F_SETFL,flags|O_NONBLOCK);
+        struct sockaddr_in dst;
+        memset(&dst,0,sizeof(dst));
+        dst.sin_family=AF_INET;
+        dst.sin_port=htons(9111);
+        dst.sin_addr.s_addr=saddr;
+        int connected=(connect(s,(const struct sockaddr*)&dst,sizeof(dst))==0);
+        if(!connected&&errno==EINPROGRESS){
+            struct pollfd p;
+            p.fd=s;p.events=POLLOUT;p.revents=0;
+            int err=0;socklen_t len=sizeof(err);
+            if(poll(&p,1,200)>0&&getsockopt(s,SOL_SOCKET,SO_ERROR,&err,&len)==0&&err==0)connected=1;
+        }
+        if(connected){
+            static const char req[]="POST /internal/stop HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            (void)send(s,req,sizeof(req)-1,0);
+            struct pollfd pr;
+            pr.fd=s;pr.events=POLLIN;pr.revents=0;
+            if(poll(&pr,1,250)>0){char buf[64];(void)recv(s,buf,sizeof(buf),0);}
+        }
+        close(s);
+    }
+    freeifaddrs(list);
 }
